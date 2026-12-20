@@ -3,8 +3,14 @@ import wavelink
 from collections import defaultdict, deque
 
 from ..config import EMOJI
-from .card import cancel_now_playing_updates, disable_now_playing, refresh_now_playing, schedule_now_playing_updates
-from .player import LuffyPlayer
+from .card import (
+    cancel_now_playing_updates,
+    disable_now_playing,
+    refresh_now_playing,
+    schedule_now_playing_updates,
+    track_link,
+)
+from .player import LuffyPlayer, format_duration, has_previous_track, play_previous
 from .playlists import MAX_TRACKS_PER_PLAYLIST, _mutable_user_playlists, get_user_playlists, save_playlists
 from .settings import autoplay_enabled, has_dj_permission, now_playing_views, save_music_settings
 from ..v2 import LuffyPanel, panel_button
@@ -91,6 +97,27 @@ class FullMusicControlsView(LuffyPanel):
         return False
 
     # Row 0: Playback
+    @panel_button(label="Previous", emoji="⏮️", style=discord.ButtonStyle.secondary, row=0)
+    async def playback_previous(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not await self._dj_ok(interaction):
+            return
+        player = self._player(interaction)
+        if player is None:
+            await interaction.response.send_message("❌ Not connected to voice.", ephemeral=True)
+            return
+        if not has_previous_track(player):
+            await interaction.response.send_message("❌ No previous track found in history.", ephemeral=True)
+            return
+        await interaction.response.defer(ephemeral=True)
+        ok, message = await play_previous(player)
+        try:
+            await interaction.edit_original_response(content=("⏮️ " if ok else "❌ ") + message)
+        except Exception:
+            try:
+                await interaction.followup.send(("⏮️ " if ok else "❌ ") + message, ephemeral=True)
+            except Exception:
+                pass
+
     @panel_button(label="Play/Pause", emoji="⏯️", style=discord.ButtonStyle.secondary, row=0)
     async def playback_pause(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not await self._dj_ok(interaction):
@@ -202,17 +229,11 @@ class FullMusicControlsView(LuffyPanel):
     @panel_button(label="Queue", emoji="📋", style=discord.ButtonStyle.secondary, row=1)
     async def music_queue(self, interaction: discord.Interaction, button: discord.ui.Button):
         player = self._player(interaction)
-        if player is None or (not player.current and player.queue.is_empty):
+        if player is None or (not getattr(player, "current", None) and player.queue.is_empty):
             await interaction.response.send_message("❌ Queue is empty.", ephemeral=True)
             return
-        embed = discord.Embed(title="🎶 Music Queue", color=discord.Color.blue())
-        if player.current:
-            embed.add_field(name="Now Playing", value=_clip(f"**{player.current.title}**", 1024), inline=False)
-        upcoming = list(player.queue)[:10]
-        if upcoming:
-            lines = [f"{i + 1}. {_clip(getattr(t, 'title', 'Unknown'), 180)}" for i, t in enumerate(upcoming)]
-            embed.add_field(name="Up Next", value=_clip("\n".join(lines), 1024), inline=False)
-        await interaction.response.send_message(embed=embed, ephemeral=True)
+        view = QueueView(player, page=1)
+        await interaction.response.send_message(view=view, ephemeral=True)
 
     @panel_button(label="Search", emoji="🔍", style=discord.ButtonStyle.secondary, row=1)
     async def music_search_hint(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -299,13 +320,16 @@ class MusicControlView(LuffyPanel):
             self._by_name[name] = button
 
     def sync(self, player):
-        """Makes button looks match the live player (loop/autoplay lit green, pause label)."""
+        """Makes button looks match the live player (loop/autoplay lit green, pause icon, previous availability)."""
         on, off = discord.ButtonStyle.success, discord.ButtonStyle.secondary
         self._by_name["loop_btn"].style = on if player.queue.mode == wavelink.QueueMode.loop else off
         self._by_name["autoplay_btn"].style = on if player.autoplay == wavelink.AutoPlayMode.enabled else off
         pause = self._by_name["pause_btn"]
         pause.emoji = "▶️" if player.paused else "⏸️"
-        pause.label = "Resume" if player.paused else "Pause"
+        pause.label = None
+        previous = self._by_name.get("previous_btn")
+        if previous is not None:
+            previous.disabled = not has_previous_track(player)
 
     def _get_player(self, interaction) -> LuffyPlayer | None:
         guild = getattr(interaction, "guild", None)
@@ -317,8 +341,30 @@ class MusicControlView(LuffyPanel):
         await interaction.response.send_message("❌ You need the DJ role (or Manage Server) to control music.", ephemeral=True)
         return False
 
-    # Row 0: playback
-    @panel_button(label="Pause", emoji="⏸️", style=discord.ButtonStyle.secondary, row=0)
+    # Row 0: Groove-style compact playback row (Previous, Pause, Skip, Like, Stop)
+    @panel_button(emoji="⏮️", style=discord.ButtonStyle.secondary, row=0)
+    async def previous_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not await self._dj_ok(interaction):
+            return
+        player = self._get_player(interaction)
+        if player is None:
+            await interaction.response.send_message("❌ Not connected to voice.", ephemeral=True)
+            return
+        if not has_previous_track(player):
+            await interaction.response.send_message("❌ No previous track found in history.", ephemeral=True)
+            return
+        await interaction.response.defer(ephemeral=True)
+        ok, message = await play_previous(player)
+        text = ("⏮️ " if ok else "❌ ") + message
+        try:
+            await interaction.edit_original_response(content=text)
+        except Exception:
+            try:
+                await interaction.followup.send(text, ephemeral=True)
+            except Exception:
+                pass
+
+    @panel_button(emoji="⏸️", style=discord.ButtonStyle.secondary, row=0)
     async def pause_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not await self._dj_ok(interaction):
             return
@@ -339,7 +385,7 @@ class MusicControlView(LuffyPanel):
             return
         await _refresh_after_action(interaction, player, "⏯️ Toggled.")
 
-    @panel_button(label="Skip", emoji=EMOJI["arrowright"], style=discord.ButtonStyle.secondary, row=0)
+    @panel_button(emoji=EMOJI["arrowright"], style=discord.ButtonStyle.secondary, row=0)
     async def skip_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not await self._dj_ok(interaction):
             return
@@ -361,7 +407,22 @@ class MusicControlView(LuffyPanel):
             except Exception:
                 pass
 
-    @panel_button(label="Stop", emoji=EMOJI["disabled"], style=discord.ButtonStyle.danger, row=0)
+    @panel_button(emoji=EMOJI["heart"], style=discord.ButtonStyle.success, row=0)
+    async def like_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        player = self._get_player(interaction)
+        if player is None or not player.current:
+            await interaction.response.send_message("❌ Nothing is playing.", ephemeral=True)
+            return
+        track_uri = getattr(player.current, "uri", None)
+        if not isinstance(track_uri, str) or not track_uri.strip():
+            await interaction.response.send_message("❌ This track has no shareable URL, so it can't be saved.", ephemeral=True)
+            return
+        added = like_current_track(interaction.user.id, player.current)
+        title = _clip(getattr(player.current, "title", None) or "Unknown", 200)
+        msg = f"❤️ Added **{title}** to your Favourite playlist." if added else "Already in your Favourite playlist (or it's full)."
+        await interaction.response.send_message(msg, ephemeral=True)
+
+    @panel_button(emoji=EMOJI["disabled"], style=discord.ButtonStyle.danger, row=0)
     async def stop_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not await self._dj_ok(interaction):
             return
@@ -431,22 +492,110 @@ class MusicControlView(LuffyPanel):
         await interaction.response.defer()
         await _refresh_after_action(interaction, player, "♾️ Autoplay toggled.")
 
-    @panel_button(emoji=EMOJI["heart"], style=discord.ButtonStyle.success, row=1)
-    async def like_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        player = self._get_player(interaction)
-        if player is None or not player.current:
-            await interaction.response.send_message("❌ Nothing is playing.", ephemeral=True)
-            return
-        track_uri = getattr(player.current, "uri", None)
-        if not isinstance(track_uri, str) or not track_uri.strip():
-            await interaction.response.send_message("❌ This track has no shareable URL, so it can't be saved.", ephemeral=True)
-            return
-        added = like_current_track(interaction.user.id, player.current)
-        title = _clip(getattr(player.current, "title", None) or "Unknown", 200)
-        msg = f"❤️ Added **{title}** to your Favourite playlist." if added else "Already in your Favourite playlist (or it's full)."
-        await interaction.response.send_message(msg, ephemeral=True)
 
     @panel_button(label="More", emoji=EMOJI["settings"], style=discord.ButtonStyle.secondary, row=1)
     async def open_controls_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         panel = FullMusicControlsView(self.guild_id)
         await interaction.response.send_message(view=panel, ephemeral=True)
+
+QUEUE_PAGE_SIZE = 10
+
+
+def _track_duration(track):
+    if bool(getattr(track, "is_stream", False)):
+        return "Live"
+    return format_duration(getattr(track, "length", 0) or 0)
+
+
+def build_queue_embed(player, page=1, page_size=QUEUE_PAGE_SIZE):
+    """Groove-Music style queue card. Returns (embed, clamped_page, total_pages)."""
+    upcoming = list(player.queue)
+    total_pages = max(1, (len(upcoming) + page_size - 1) // page_size)
+    page = max(1, min(int(page or 1), total_pages))
+    embed = discord.Embed(
+        title=f"🎶 Music Queue • Page {page}/{total_pages}",
+        color=discord.Color.blurple(),
+    )
+    current = getattr(player, "current", None)
+    if current is not None:
+        embed.add_field(
+            name="Now Playing",
+            value=_clip(f"**`0` | {track_link(current)} - `{_track_duration(current)}`**", 1024),
+            inline=False,
+        )
+    start = (page - 1) * page_size
+    page_items = upcoming[start : start + page_size]
+    if page_items:
+        lines = [
+            f"**`{i}` | {track_link(t, 80)} - `{_track_duration(t)}`**"
+            for i, t in enumerate(page_items, start=start + 1)
+        ]
+        embed.add_field(name="Up Next", value=_clip("\n".join(lines), 1024), inline=False)
+    total_ms = sum(int(getattr(t, "length", 0) or 0) for t in upcoming)
+    embed.add_field(
+        name="Queue Summary",
+        value=f"`{len(upcoming)}` upcoming • `{format_duration(total_ms)}` total",
+        inline=False,
+    )
+    return embed, page, total_pages
+
+
+class QueueView(LuffyPanel):
+    """Paginated queue card with Groove-style Home / Previous / Next / Close buttons."""
+    def __init__(self, player, page=1, page_size=QUEUE_PAGE_SIZE):
+        self.player = player
+        self.page_size = page_size
+        embed, self.page, self.total_pages = build_queue_embed(player, page, page_size)
+        super().__init__(timeout=120, embed=embed)
+        self._by_name = {}
+        for (name, _), button in zip(type(self).__panel_buttons__, self.controls):
+            self._by_name[name] = button
+        self._sync_nav()
+
+    def _sync_nav(self):
+        self._by_name["home_btn"].disabled = self.page <= 1
+        self._by_name["prev_page_btn"].disabled = self.page <= 1
+        self._by_name["next_page_btn"].disabled = self.page >= self.total_pages
+
+    async def _goto(self, interaction, page):
+        player = self.player
+        embed, self.page, self.total_pages = build_queue_embed(player, page, self.page_size)
+        self.set_embed(embed)
+        self._sync_nav()
+        await interaction.response.edit_message(embed=embed, view=self)
+
+    @panel_button(label="Home", emoji="⏮️", style=discord.ButtonStyle.secondary, row=0)
+    async def home_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if self.page <= 1:
+            await interaction.response.send_message("❌ Already on the first page.", ephemeral=True)
+            return
+        await self._goto(interaction, 1)
+
+    @panel_button(label="Previous", emoji="⬅️", style=discord.ButtonStyle.secondary, row=0)
+    async def prev_page_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if self.page <= 1:
+            await interaction.response.send_message("❌ Already on the first page.", ephemeral=True)
+            return
+        await self._goto(interaction, self.page - 1)
+
+    @panel_button(label="Next", emoji="➡️", style=discord.ButtonStyle.secondary, row=0)
+    async def next_page_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if self.page >= self.total_pages:
+            await interaction.response.send_message("❌ Already on the last page.", ephemeral=True)
+            return
+        await self._goto(interaction, self.page + 1)
+
+    @panel_button(label="Close", emoji="✖️", style=discord.ButtonStyle.danger, row=0)
+    async def close_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        msg = getattr(interaction, "message", None) or getattr(self, "message", None)
+        try:
+            await interaction.response.defer()
+        except Exception:
+            pass
+        if msg is not None:
+            try:
+                await msg.delete()
+            except Exception:
+                pass
+        self.stop()
+

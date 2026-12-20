@@ -23,3 +23,13 @@ comment one out to check whether a bug comes from it.
 ## Deployment
 
 See [DEPLOY.md](DEPLOY.md) for step-by-step Wispbyte hosting instructions.
+
+## Music UI (Components V2)
+
+- Now Playing / Controls cards follow the Groove-Music layout: clickable track title, quoted
+  `Author` / `Duration` / `Requester` / `Progress` block, Groove-style text progress bar
+  (`▬▬▬🔘▬▬▬`), linked `Up Next` lines, and the generated live artwork card.
+- Player buttons use a compact Groove-style playback row (Previous, Pause/Resume, Skip, Like,
+  Stop) plus Loop, Autoplay, and More. Previous replays the last track from wavelink's queue history.
+- `,queue` (and the Queue button) opens a paged Components V2 queue card with
+  Home / Previous / Next / Close buttons.

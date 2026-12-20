@@ -37,6 +37,82 @@ def track_requester(track):
             value = None
     return value or "Autoplay"
 
+def has_previous_track(player):
+    """True when wavelink's queue history has a track before the one currently playing."""
+    try:
+        history = getattr(getattr(player, "queue", None), "history", None)
+        if history is None or len(history) == 0:
+            return False
+        items = list(history)
+        current = getattr(player, "current", None)
+        if current is not None and items and (items[-1] is current or items[-1] == current):
+            items.pop()
+        return bool(items)
+    except Exception:
+        return False
+
+
+async def play_previous(player):
+    """Groove-style Previous: pulls the last track before the current one out of history and plays it.
+    Returns (ok, message)."""
+    queue = getattr(player, "queue", None)
+    history = getattr(queue, "history", None)
+    if queue is None or history is None or len(history) == 0:
+        return False, "No previous track found in history."
+    original = list(history)
+    current = getattr(player, "current", None)
+    items = list(original)
+    if current is not None and items and (items[-1] is current or items[-1] == current):
+        items.pop()
+    if not items:
+        return False, "No previous track found in history."
+    previous = items.pop()
+
+    def _apply():
+        history.clear()
+        for t in items:
+            history.put(t)
+        queue.put_at(0, previous)
+        if getattr(queue, "mode", None) == wavelink.QueueMode.loop:
+            queue.mode = wavelink.QueueMode.normal
+
+    def _rollback():
+        try:
+            history.clear()
+            for t in original:
+                history.put(t)
+            if len(queue) and list(queue)[0] is previous:
+                queue.delete(0)
+        except Exception:
+            pass
+
+    async def _under_lock(fn):
+        lock = getattr(player, "queue_lock", None)
+        if lock is None:
+            fn()
+            return
+        async with lock:
+            fn()
+
+    await _under_lock(_apply)
+    has_current = current is not None and (
+        getattr(player, "playing", False) or getattr(player, "paused", False)
+    )
+    try:
+        if has_current:
+            await player.skip()
+        else:
+            first = queue.get()
+            await player.play(first)
+    except Exception as e:
+        async def _undo():
+            _rollback()
+        await _under_lock(_undo)
+        return False, f"Couldn't play the previous track: {e}"
+    title = str(getattr(previous, "title", None) or "Unknown track")[:100]
+    return True, f"Playing previous track: **{title}**"
+
+
 def cancel_idle_disconnect(guild_id):
     task = idle_disconnect_tasks.pop(guild_id, None)
     if task:

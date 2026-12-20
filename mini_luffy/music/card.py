@@ -1,5 +1,6 @@
 import aiohttp
 import asyncio
+import re
 import discord
 import wavelink
 from PIL import Image, ImageDraw, ImageFont
@@ -167,43 +168,104 @@ async def generate_now_playing_card(track, position_ms, requester, player=None):
     buffer.seek(0)
     return buffer
 
-def build_now_playing_embeds(player: LuffyPlayer, track):
-    """Two cards: (1) the Now Playing card with the generated image, (2) the Controls card with
-    live status + Up Next. The buttons are attached to the second one by MusicControlView."""
+def track_link(track, limit=100):
+    """`[Title](uri)` with markdown-hostile brackets neutralised, or a plain title when there is no URL."""
     title = str(getattr(track, "title", None) or "Unknown").replace("[", "(").replace("]", ")")
-    author = getattr(track, "author", None)
-    desc = f"[{title}]({getattr(track, 'uri', '')})" if getattr(track, "uri", None) else title
-    if author:
-        desc += f"\nby **{author}**"
-    card = discord.Embed(title=f"{EMOJI['vinyl']} Now Playing", description=desc[:4000], color=discord.Color.green())
+    if limit and len(title) > limit:
+        title = title[: max(0, limit - 1)] + "…"
+    uri = getattr(track, "uri", None)
+    if isinstance(uri, str) and uri.strip():
+        return f"[{title}]({uri.strip()})"
+    return title
+
+
+def clean_author(author):
+    """Groove-style artist cleanup: drop YouTube's trailing '- Topic'."""
+    text = re.sub(r"\s*-\s*Topic\s*$", "", str(author or ""), flags=re.IGNORECASE).strip()
+    return text or "Unknown Artist"
+
+
+def progress_bar(position_ms, duration_ms, size=15):
+    """Groove-Music style text progress bar: `▬▬▬🔘▬▬▬▬▬▬`. Always `size` symbols wide."""
+    size = max(3, int(size))
+    bar, knob = "▬", "🔘"
+    try:
+        position_ms = max(0, int(position_ms or 0))
+        duration_ms = int(duration_ms or 0)
+    except (TypeError, ValueError):
+        position_ms, duration_ms = 0, 0
+    if duration_ms <= 0:
+        return knob + bar * (size - 1)
+    ratio = min(1.0, position_ms / duration_ms)
+    filled = min(size - 1, max(0, int(round((size - 1) * ratio))))
+    return bar * filled + knob + bar * (size - filled - 1)
+
+
+def _clock(ms):
+    ms = max(0, int(ms or 0))
+    return format_duration(ms) if ms else "0:00"
+
+
+def build_now_playing_embeds(player: LuffyPlayer, track):
+    """Two Groove-Music styled cards: (1) Now Playing with the generated artwork card plus the
+    quoted info/progress block, (2) Controls with live status + Up Next. MusicControlView attaches
+    the buttons to the second one."""
+    author = clean_author(getattr(track, "author", None))
+    requester = str(track_requester(track) or "Autoplay")
+    length = getattr(track, "length", 0) or 0
+    position = getattr(player, "position", 0) or 0
+    is_stream = bool(getattr(track, "is_stream", False))
+    if is_stream:
+        duration_text, progress = "Live", f"`{progress_bar(position, length)}` `{_clock(position)}`"
+    elif length:
+        duration_text = format_duration(length)
+        progress = f"`{progress_bar(position, length)}` `{_clock(position)} / {duration_text}`"
+    else:
+        duration_text, progress = "Unknown", f"`{progress_bar(position, length)}` `{_clock(position)}`"
+
+    lines = [
+        f"### {track_link(track)}",
+        f"> - **Author:** {author}",
+        f"> - **Duration:** `{duration_text}`",
+        f"> - **Requester:** {requester}",
+        f"> - **Progress:** {progress}",
+    ]
+    if player.paused:
+        lines.append("> - **State:** `Paused`")
+    card = discord.Embed(
+        title=f"{EMOJI['vinyl']} Now Playing",
+        description="\n".join(lines)[:4000],
+        color=discord.Color.orange() if player.paused else discord.Color.green(),
+    )
     card.set_image(url="attachment://now_playing.png")
 
     loop_on = player.queue.mode == wavelink.QueueMode.loop
     autoplay_on = player.autoplay == wavelink.AutoPlayMode.enabled
     effect = guild_effect[player.guild.id]
     bits = [
-        f"Volume **{int(player.volume)}%**",
-        f"Loop **{'On' if loop_on else 'Off'}**",
-        f"Autoplay **{'On' if autoplay_on else 'Off'}**",
+        f"**Volume** `{int(player.volume)}%`",
+        f"**Loop** `{'On' if loop_on else 'Off'}`",
+        f"**Autoplay** `{'On' if autoplay_on else 'Off'}`",
     ]
     if effect:
-        bits.append(f"Effect **{effect.title()}**")
+        bits.append(f"**Effect** `{effect.title()}`")
     if player.paused:
         bits.insert(0, "**Paused**")
     controls = discord.Embed(
         title=f"{EMOJI['settings']} Controls",
-        description="  •  ".join(bits)[:4000],
+        description=" • ".join(bits)[:4000],
         color=discord.Color.blurple(),
     )
     upcoming = list(player.queue)[:3]
     if upcoming:
         more = len(player.queue) - len(upcoming)
         value = "\n".join(
-            f"{i + 1}. {str(getattr(t, 'title', None) or 'Unknown')[:60]}" for i, t in enumerate(upcoming)
+            f"**`{i + 1}` | {track_link(t, 60)} - `{format_duration(getattr(t, 'length', 0) or 0)}`**"
+            for i, t in enumerate(upcoming)
         )
         if more > 0:
-            value += f"\n*+{more} more*"
-        controls.add_field(name="Up Next", value=value, inline=False)
+            value += f"\n-# +{more} more queued"
+        controls.add_field(name="Up Next", value=value[:1024], inline=False)
     elif autoplay_on:
         controls.add_field(name="Up Next", value="Autoplay will pick something similar.", inline=False)
     return [card, controls]

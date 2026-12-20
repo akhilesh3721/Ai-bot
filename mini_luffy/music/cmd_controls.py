@@ -5,7 +5,12 @@ from discord.ext import commands
 from ..config import EMOJI
 from ..core import bot
 from .card import cancel_now_playing_updates, disable_now_playing, schedule_now_playing_updates, send_now_playing
-from .player import LuffyPlayer, VOICE_STATUS_IDLE, cancel_idle_disconnect, format_duration, track_requester, update_voice_status
+from .player import (
+    LuffyPlayer,
+    VOICE_STATUS_IDLE,
+    cancel_idle_disconnect,
+    update_voice_status,
+)
 from .settings import autoplay_enabled, dj_check, dj_roles, fairplay_enabled, guild_effect, guild_pitch, guild_speed, persistent_247, save_music_settings
 
 
@@ -146,49 +151,21 @@ async def shuffle(ctx):
 @commands.guild_only()
 async def queue_cmd(ctx, page: int = 1):
     player: LuffyPlayer = ctx.voice_client
-    if player is None or (not player.current and player.queue.is_empty):
+    if player is None or (not getattr(player, "current", None) and player.queue.is_empty):
         await ctx.send("❌ Queue is empty.")
         return
     if page < 1:
         await ctx.send("❌ Queue page must be 1 or higher.")
         return
 
+    from .views import QUEUE_PAGE_SIZE, QueueView
     upcoming = list(player.queue)
-    page_size = 10
-    total_pages = max(1, (len(upcoming) + page_size - 1) // page_size)
+    total_pages = max(1, (len(upcoming) + QUEUE_PAGE_SIZE - 1) // QUEUE_PAGE_SIZE)
     if page > total_pages:
         await ctx.send(f"❌ There are only {total_pages} queue page(s).")
         return
-
-    embed = discord.Embed(
-        title=f"🎶 Music Queue • Page {page}/{total_pages}",
-        color=discord.Color.blue(),
-    )
-    if player.current:
-        embed.add_field(
-            name="Now Playing",
-            value=_clip(
-                f"**{player.current.title}** ({format_duration(player.current.length)}) - requested by {track_requester(player.current)}",
-                1024,
-            ),
-            inline=False,
-        )
-    page_items = upcoming[(page - 1) * page_size : page * page_size]
-    if page_items:
-        lines = [
-            _clip(f"{i + 1}. **{t.title}** ({format_duration(t.length)}) - {track_requester(t)}", 250)
-            for i, t in enumerate(page_items, start=(page - 1) * page_size)
-        ]
-        embed.add_field(name="Up Next", value=_clip("\n".join(lines), 1024), inline=False)
-    total_queue_ms = sum((t.length or 0) for t in upcoming)
-    embed.add_field(
-        name="Queue Summary",
-        value=f"{len(upcoming)} upcoming • {format_duration(total_queue_ms)} total",
-        inline=False,
-    )
-    if total_pages > 1:
-        embed.set_footer(text=f"Use /queue page:{page + 1 if page < total_pages else 1} for another page")
-    await ctx.send(embed=embed)
+    view = QueueView(player, page=page)
+    await ctx.send(view=view)
 
 
 @bot.command(name="clearupcoming", aliases=["clearup"])
