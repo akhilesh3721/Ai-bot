@@ -28,6 +28,7 @@ LAVALINK_SSL = _env_bool("LAVALINK_SSL", _env_bool("LAVALINK_SECURE", False))
 # Bracketed IPv6 hosts such as [::1]:2333:pass:true are supported as well.
 # If LAVALINK_HOST or LAVALINK_NODES is set, ONLY your nodes are used (the public list is just a last-resort default).
 DEFAULT_LAVALINK_NODES = [
+    ("lavalink-free.cratehost.in", 443, "https://cratehost.in", True),
     ("v4.lavalink.rocks", 443, "horizxon.tech", True),
     ("lavalink-v4.huntolls-bot.xyz", 443, "youshallnotpass", True),
     ("lavalinkv4-id.serenetia.com", 443, "BatuManaBisa", True),
