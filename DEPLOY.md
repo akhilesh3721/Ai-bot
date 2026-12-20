@@ -1,0 +1,77 @@
+# Deploying Mini Luffy on Wispbyte (free plan)
+
+Wispbyte runs the bot on its own Python image, so the repo's `Dockerfile` is **not** used there
+(it's only for local testing or a VPS). Wispbyte only needs the project files, `requirements.txt`,
+a startup command, and environment variables.
+
+## 1. Create the server
+
+1. Sign up at <https://wispbyte.com/client> and open **Create Server**.
+2. Pick the **Free** plan (512 MB RAM, 1 GB disk, no card).
+3. Choose the **Python** Docker image.
+4. Submit and open the server once it appears on the dashboard.
+
+## 2. Upload the project
+
+1. Download this repo as a ZIP from GitHub (**Code → Download ZIP**).
+2. In the server panel open **Files** and upload the ZIP, then extract it (or upload the files directly).
+3. Make sure `bot.py`, `requirements.txt`, `mini_luffy/`, and the JSON data files are in the
+   server's root directory (not inside a nested `project/` or repo-name folder).
+
+## 3. Configure startup
+
+Open **Startup** in the server sidebar:
+
+- **Startup command:** `python bot.py`
+- **Python image:** Python (same as chosen at creation)
+- **Additional Python packages:** leave empty if `requirements.txt` is in the root — Wispbyte installs
+  it automatically. If you see `ModuleNotFoundError`, paste the packages from `requirements.txt`
+  there (space-separated).
+- **Environment variables** (Server Configuration) — add these here instead of uploading a `.env`:
+
+| Variable | Required | Notes |
+|---|---|---|
+| `DISCORD_TOKEN` | ✅ | Bot token from the Discord Developer Portal |
+| `OPENROUTER_API_KEY` | ✅ | LLM API key |
+| `KLIPY_API_KEY` | optional | GIF reactions |
+| `SUPABASE_URL`, `SUPABASE_KEY` | optional | Persistence |
+| `TAVILY_API_KEY` | optional | Web search |
+| `LAVALINK_HOST`, `LAVALINK_PORT`, `LAVALINK_PASSWORD`, `LAVALINK_SSL` | optional | Single Lavalink node |
+| `LAVALINK_NODES` | optional | Multiple nodes: `host:port:password:ssl,host2:port:password:ssl` |
+
+Panel variables take priority over any `.env` file. **Never commit `.env`.**
+
+## 4. Start and verify
+
+1. Open **Console** and press **Start**.
+2. Wait for pip installs to finish and look for the bot's logged-in message.
+3. Test a basic command and a music command in Discord.
+
+## 5. Keep it online
+
+- **Log in to the Wispbyte panel at least once every 14 days.** Free servers are stopped when the
+  account has been inactive for two weeks (files are kept, but the bot goes offline).
+- One Discord bot per free server.
+- Free tier has 512 MB RAM. The bot itself fits; **do not run Lavalink on the same server**.
+- The JSON files (`prefixes.json`, `user_profiles.json`, etc.) are the bot's database — keep a
+  backup from the Files tab occasionally.
+
+## Music / Lavalink
+
+Audio is handled by an external Lavalink v4 node, not by the bot process:
+
+- **Lavahost free** (<https://lavahost.net/free-lavalink-hosting>): 1 concurrent player,
+  100 tracks/day, no card. Set `LAVALINK_HOST`, `LAVALINK_PORT`, `LAVALINK_PASSWORD`, `LAVALINK_SSL`.
+- Or any public v4 node (shared and less reliable).
+- For reliable/heavy music use, self-host Lavalink on a VPS (Oracle Always Free or similar).
+
+Wispbyte's own rule: music bots are CPU-heavy, so keep playback light on the free tier.
+
+## Troubleshooting
+
+- `Missing required configuration: DISCORD_TOKEN...` — an env var wasn't saved in Startup.
+- `No module named discord` — `requirements.txt` isn't in the server root, or packages weren't
+  installed; add the package names in Startup and restart.
+- Bot offline after weeks — log in to the panel to reactivate the archived free server.
+- `davey`/`PyNaCl` install failure — check the console pip output; the Python image usually has
+  prebuilt wheels, otherwise add them via Additional Python Packages and restart.

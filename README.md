@@ -19,3 +19,7 @@ comment one out to check whether a bug comes from it.
 | Moderation                             | `modcases.py` (cases/log), `modpanel.py` (panel UI), `moderation.py` (commands) |
 | Music                                  | `music/` – `settings`, `node` (Lavalink), `player`, `card`, `views`, `events`, `cmd_play`, `cmd_controls`, `cmd_effects`, `cmd_queue`, `playlists` |
 | Guess-the-song, reminders, summarize   | `songgame.py`, `utility.py` |
+
+## Deployment
+
+See [DEPLOY.md](DEPLOY.md) for step-by-step Wispbyte hosting instructions.
