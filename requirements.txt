@@ -1,0 +1,11 @@
+discord.py>=2.6
+openai
+requests
+supabase
+tavily-python
+wavelink
+PyNaCl
+davey
+python-dotenv
+Pillow
+aiohttp

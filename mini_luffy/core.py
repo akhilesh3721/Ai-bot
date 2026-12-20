@@ -1,0 +1,28 @@
+import discord
+from discord.ext import commands
+
+from .embeds import style_embeds, text_embed
+from .storage import get_prefix
+
+
+intents = discord.Intents.default()
+intents.message_content = True
+
+class LuffyContext(commands.Context):
+    async def send(self, content=None, *, embed=None, embeds=None, **kwargs):
+        if content and embed is None and not embeds:
+            embed = text_embed(content)
+            content = None
+        embed, embeds = style_embeds(embed, embeds)
+        return await super().send(content, embed=embed, embeds=embeds, **kwargs)
+
+class LuffyBot(commands.Bot):
+    async def get_context(self, origin, *, cls=None):
+        return await super().get_context(origin, cls=cls or LuffyContext)
+
+bot = LuffyBot(command_prefix=get_prefix, intents=intents, help_command=None)
+
+# Keep the existing command implementations while exposing every command in
+# Discord's slash-command menu as well. Hybrid commands support both forms.
+bot.command = bot.hybrid_command
+bot.group = bot.hybrid_group

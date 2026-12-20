@@ -1,0 +1,175 @@
+import asyncio
+import time
+
+import wavelink
+
+from ..core import bot
+from .card import cancel_now_playing_updates, disable_now_playing, send_now_playing
+from .player import LuffyPlayer, apply_filters, cancel_idle_disconnect, schedule_idle_disconnect, track_requester, update_voice_status, VOICE_STATUS_IDLE
+from .views import recent_tracks
+from .cmd_lyrics import stop_live
+from ..songgame import guessing_active
+
+
+@bot.listen()
+async def on_wavelink_track_start(payload: wavelink.TrackStartEventPayload):
+    player: LuffyPlayer = payload.player
+    if not player:
+        return
+    cancel_idle_disconnect(player.guild.id)
+
+    try:
+        await apply_filters(player)
+    except Exception as e:
+        print(f"[Music] apply_filters failed: {e}")
+
+    if guessing_active.get(player.guild.id):
+        return  # minigame round in progress - don't spoil the title/artist
+
+    # Voice-channel status first and on its own, so a card/send problem can never skip it.
+    # (Discord shows the ** markers literally, giving the bold-looking "** Now Playing: ... **" style.)
+    track = getattr(payload, "track", None)
+    if track is None:
+        return
+    title = str(getattr(track, "title", None) or "Unknown track")
+    await update_voice_status(player, f"** Now Playing: {title[:100]} **")
+
+    try:
+        recent_tracks[player.guild.id].append(f"{title} - {track_requester(track)}")
+        await send_now_playing(player, track)
+    except Exception as e:
+        import traceback
+        print(f"[Music] on_wavelink_track_start error: {e!r}")
+        traceback.print_exc()
+
+@bot.listen()
+async def on_wavelink_track_end(payload: wavelink.TrackEndEventPayload):
+    player: LuffyPlayer = payload.player
+    if not player:
+        return
+    guild_id = player.guild.id
+    cancel_now_playing_updates(guild_id)
+    stop_live(guild_id)
+    mode = player.queue.mode
+    history = getattr(player.queue, "history", None)
+    if mode is wavelink.QueueMode.loop:
+        # Natural end: wavelink replays the same loaded track. Force-skip clears
+        # _loaded and either advances through queued items or stops if none remain.
+        loaded = getattr(player.queue, "_loaded", None)
+        if loaded is not None or not player.queue.is_empty:
+            return
+    elif mode is wavelink.QueueMode.loop_all and (
+        not player.queue.is_empty or (history is not None and len(history) > 0)
+    ):
+        return  # loop-all will replay history; a new track_start refreshes the card
+    if player.queue.is_empty and not player.playing and not player.paused:
+        if player.autoplay != wavelink.AutoPlayMode.enabled:
+            await update_voice_status(player, VOICE_STATUS_IDLE)
+        await disable_now_playing(guild_id)
+        schedule_idle_disconnect(player)
+
+
+_last_error_notice = {}  # guild_id -> monotonic time of the last "track failed" message (Discord rate limits)
+ERROR_NOTICE_COOLDOWN = 30
+
+def _is_fallback(track):
+    extras = getattr(track, "extras", None)
+    if extras is None:
+        return False
+    if isinstance(extras, dict):
+        return bool(extras.get("fallback"))
+    return bool(getattr(extras, "fallback", False))
+
+async def _notify_home(player, text):
+    """Posts at most one failure notice per cooldown so a run of bad tracks can't get the bot rate limited."""
+    now = time.monotonic()
+    if not player.home or now - _last_error_notice.get(player.guild.id, 0) < ERROR_NOTICE_COOLDOWN:
+        return
+    _last_error_notice[player.guild.id] = now
+    try:
+        await player.home.send(text)
+    except Exception as e:
+        print(f"[Music] Couldn't send failure notice: {e!r}")
+
+@bot.listen()
+async def on_wavelink_track_exception(payload: wavelink.TrackExceptionEventPayload):
+    player: LuffyPlayer = payload.player
+    if not player:
+        return
+    track = payload.track
+    title = getattr(track, "title", None) or "Unknown track"
+    guild_id = player.guild.id
+    print(f"[Music] Track exception on '{title}': {payload.exception}")
+    cancel_now_playing_updates(guild_id)
+    stop_live(guild_id)
+
+    # YouTube often refuses server IPs ("This video requires login"). Instead of dropping the song,
+    # find the same song on SoundCloud once and play that.
+    if not _is_fallback(track):
+        try:
+            query = f"{title} {getattr(track, 'author', '') or ''}".strip()
+            found = await asyncio.wait_for(wavelink.Playable.search(query, source="scsearch"), timeout=12)
+            alt = None
+            if found and not isinstance(found, wavelink.Playlist):
+                if isinstance(found, (list, tuple)):
+                    alt = found[0] if found else None
+                else:
+                    alt = found
+            if alt is not None and not isinstance(alt, wavelink.Playlist):
+                alt.extras = {"requester": track_requester(track), "fallback": True}
+                try:
+                    await player.play(alt)
+                except Exception:
+                    try:
+                        async with player.queue_lock:
+                            player.queue.put_at(0, alt)
+                    except Exception:
+                        pass
+                    raise
+                await _notify_home(player, f"⚠️ **{title[:80]}** was blocked on YouTube - playing a SoundCloud version instead.")
+                return
+        except Exception as e:
+            print(f"[Music] SoundCloud fallback failed: {e!r}")
+
+    if not player.queue.is_empty:
+        next_track = None
+        try:
+            async with player.queue_lock:
+                if player.queue.mode is wavelink.QueueMode.loop:
+                    player.queue.mode = wavelink.QueueMode.normal
+                next_track = player.queue.get()
+            await player.play(next_track)
+            await _notify_home(player, f"⚠️ **{title[:80]}** failed to play - skipping to **{next_track.title[:80]}**.")
+        except Exception as e:
+            if next_track is not None:
+                try:
+                    async with player.queue_lock:
+                        player.queue.put_at(0, next_track)
+                except Exception:
+                    pass
+            print(f"[Music] Failed to recover after track exception: {e}")
+            await _notify_home(player, "❌ That track failed and I couldn't start the next one.")
+    else:
+        await _notify_home(player, f"❌ **{title[:80]}** failed to play and the queue is empty.")
+        try:
+            await update_voice_status(player, VOICE_STATUS_IDLE)
+        except Exception:
+            pass
+        await disable_now_playing(guild_id)
+        schedule_idle_disconnect(player)
+
+
+@bot.listen()
+async def on_wavelink_track_stuck(payload: wavelink.TrackStuckEventPayload):
+    player: LuffyPlayer = payload.player
+    if not player:
+        return
+    threshold = getattr(payload, "threshold", getattr(payload, "threshold_ms", None))
+    title = getattr(getattr(payload, "track", None), "title", None) or "Unknown track"
+    print(f"[Music] Track stuck: {title} (threshold {threshold}ms)")
+    await _notify_home(player, f"⚠️ **{title[:80]}** got stuck - skipping...")
+    try:
+        await player.skip()
+    except Exception as e:
+        print(f"[Music] Failed to skip stuck track: {e}")
+

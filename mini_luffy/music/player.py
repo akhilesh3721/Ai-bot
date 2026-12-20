@@ -1,0 +1,213 @@
+import asyncio
+import discord
+import wavelink
+
+from .settings import MUSIC_IDLE_TIMEOUT, guild_effect, guild_pitch, guild_speed, idle_disconnect_tasks, persistent_247
+
+
+class LuffyPlayer(wavelink.Player):
+    """Adds a 'home' text channel (for now-playing messages) on top of wavelink's Player."""
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.home: discord.abc.Messageable | None = None
+        self._now_playing_message = None
+        self.queue_lock = asyncio.Lock()
+
+def format_duration(ms):
+    if not ms:
+        return "Live/Unknown"
+    seconds = int(ms / 1000)
+    m, s = divmod(seconds, 60)
+    h, m = divmod(m, 60)
+    return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
+
+def track_requester(track):
+    """Who queued this track. wavelink 3 stores `track.extras` as an ExtrasNamespace (not a dict) even
+    when you assign a dict, so read it both ways; tracks nobody queued (autoplay picks) say 'Autoplay'."""
+    extras = getattr(track, "extras", None)
+    if extras is None:
+        return "Autoplay"
+    if isinstance(extras, dict):
+        return extras.get("requester") or "Autoplay"
+    value = getattr(extras, "requester", None)
+    if value is None:
+        try:
+            value = dict(extras).get("requester")
+        except Exception:
+            value = None
+    return value or "Autoplay"
+
+def cancel_idle_disconnect(guild_id):
+    task = idle_disconnect_tasks.pop(guild_id, None)
+    if task:
+        task.cancel()
+
+VOICE_STATUS_IDLE = "** 🎶 Waiting for song requests **"
+
+async def update_voice_status(player: LuffyPlayer, text: str):
+    """Sets Discord's native voice-channel status text. Needs a recent enough discord.py -
+    if this silently does nothing, your discord.py version may not support VoiceChannel.edit(status=...) yet."""
+    if not player or not player.channel:
+        return
+    try:
+        await player.channel.edit(status=text[:500] if text else None)
+    except Exception as e:
+        print(f"Failed to update voice status: {e}")
+
+def schedule_idle_disconnect(player: LuffyPlayer):
+    guild_id = player.guild.id
+    cancel_idle_disconnect(guild_id)
+
+    async def _idle():
+        try:
+            await asyncio.sleep(MUSIC_IDLE_TIMEOUT)
+        except asyncio.CancelledError:
+            return
+        if getattr(player.guild, "voice_client", None) is not player:
+            return
+        if persistent_247[guild_id]:
+            await update_voice_status(player, VOICE_STATUS_IDLE)
+            return
+        if player.connected and not player.playing and not player.paused:
+            try:
+                await player.disconnect()
+            except Exception as e:
+                print(f"[Music] idle disconnect failed: {e!r}")
+
+    task = asyncio.create_task(_idle())
+    idle_disconnect_tasks[guild_id] = task
+
+    def _done(_task):
+        if idle_disconnect_tasks.get(guild_id) is _task:
+            idle_disconnect_tasks.pop(guild_id, None)
+
+    task.add_done_callback(_done)
+
+async def search_track(query: str):
+    """Try YouTube first, fall back to SoundCloud on errors/empty results for text searches.
+    A timeout guard keeps a hung Lavalink request from freezing ,play."""
+    is_direct_link = query.strip().lower().startswith(("http://", "https://"))
+    results = None
+
+    try:
+        results = await asyncio.wait_for(wavelink.Playable.search(query), timeout=15)
+    except asyncio.TimeoutError:
+        print(f"[Music] YouTube search timed out for: {query}")
+    except Exception as e:
+        print(f"[Music] YouTube search failed ({e})" + ("" if is_direct_link else " - falling back to SoundCloud"))
+
+    if not results and not is_direct_link:
+        try:
+            results = await asyncio.wait_for(wavelink.Playable.search(query, source="scsearch"), timeout=15)
+        except asyncio.TimeoutError:
+            print(f"[Music] SoundCloud search timed out for: {query}")
+            return None
+        except Exception as e:
+            print(f"[Music] SoundCloud fallback also failed: {e}")
+            return None
+
+    if not results:
+        return None
+    if isinstance(results, wavelink.Playlist):
+        return results
+    return results[0]
+
+async def search_tracks(query: str, limit: int = 10):
+    """Returns a de-duplicated list of individual tracks (YouTube first, topped up from SoundCloud). Never raises."""
+    query = (query or "").strip()
+    limit = max(1, int(limit or 10))
+    if not query:
+        return []
+
+    async def _one(**kw):
+        try:
+            res = await asyncio.wait_for(wavelink.Playable.search(query, **kw), timeout=12)
+        except Exception as e:
+            print(f"[Music] search {kw or 'default'} failed: {e}")
+            return []
+        return [] if isinstance(res, wavelink.Playlist) else list(res or [])
+
+    yt = await _one()
+    found = yt[:limit]
+    if len(found) < 5:
+        seen_keys = set()
+        for t in found:
+            key = (str(getattr(t, "title", "")).lower().strip(), getattr(t, "length", 0) // 5000)
+            seen_keys.add(key)
+        for t in await _one(source="scsearch"):
+            key = (str(getattr(t, "title", "")).lower().strip(), getattr(t, "length", 0) // 5000)
+            if key not in seen_keys:
+                seen_keys.add(key)
+                found.append(t)
+            if len(found) >= limit:
+                break
+    seen, out = set(), []
+    for t in found:
+        title = str(getattr(t, "title", "") or "").lower().strip()
+        length = getattr(t, "length", 0) or 0
+        key = (title, length // 5000)  # same title + ~same length = duplicate upload
+        if not title or key in seen:
+            continue
+        seen.add(key)
+        out.append(t)
+    return out[:limit]
+
+def apply_fairplay_order(player: LuffyPlayer):
+    """Round-robins the queue by requester so one person spamming ,play can't flood everyone else out.
+    Callers should hold ``player.queue_lock`` while mutating the queue."""
+    items = list(player.queue)
+    if len(items) < 2:
+        return
+    buckets, order = {}, []
+    for track in items:
+        req = track_requester(track)
+        if req not in buckets:
+            buckets[req] = []
+            order.append(req)
+        buckets[req].append(track)
+    interleaved = []
+    while any(buckets[req] for req in order):
+        for req in order:
+            if buckets[req]:
+                interleaved.append(buckets[req].pop(0))
+    player.queue.clear()
+    for track in interleaved:
+        player.queue.put(track)
+
+async def apply_filters(player: LuffyPlayer):
+    guild = getattr(player, "guild", None)
+    if guild is None:
+        return
+    guild_id = guild.id
+    filters = wavelink.Filters()
+    effect = guild_effect[guild_id]
+
+    if effect == "bassboost":
+        filters.equalizer.set(bands=[{"band": 0, "gain": 0.25}, {"band": 1, "gain": 0.2}, {"band": 2, "gain": 0.15}])
+    elif effect == "treble":
+        filters.equalizer.set(bands=[{"band": 12, "gain": 0.25}, {"band": 13, "gain": 0.25}, {"band": 14, "gain": 0.2}])
+    elif effect == "karaoke":
+        filters.karaoke.set(level=1.0, mono_level=1.0, filter_band=220.0, filter_width=100.0)
+    elif effect == "tremolo":
+        filters.tremolo.set(frequency=5.0, depth=0.5)
+    elif effect == "vibrato":
+        filters.vibrato.set(frequency=5.0, depth=0.5)
+    elif effect == "8d":
+        filters.rotation.set(rotation_hz=0.15)
+    elif effect == "rotation":
+        filters.rotation.set(rotation_hz=0.25)
+
+    speed = guild_speed[guild_id] or 1.0
+    pitch_semitones = guild_pitch[guild_id] or 0
+    if effect in ("nightcore", "vaporwave") or speed != 1.0 or pitch_semitones != 0:
+        if effect == "nightcore":
+            ts_speed, ts_pitch = 1.17, 1.15
+        elif effect == "vaporwave":
+            ts_speed, ts_pitch = 0.85, 0.85
+        else:
+            ts_speed, ts_pitch = speed, 2 ** (pitch_semitones / 12)
+        filters.timescale.set(speed=ts_speed, pitch=ts_pitch, rate=1.0)
+
+    await player.set_filters(filters)
+
+CARD_WIDTH, CARD_HEIGHT = 800, 240
