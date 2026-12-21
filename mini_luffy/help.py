@@ -12,7 +12,7 @@ HELP_CATEGORIES = {
         "label": "General",
         "emoji": EMOJI["help"],
         "short": "Chat, memory, images, reminders, fun",
-        "description": "Mention me or reply to me to chat with the AI.",
+        "description": "Mention me or reply to me to chat with the AI. Send a link and I can read it too.",
         "color": discord.Color.blurple(),
         "commands": [
             ("ping", "Health check"),
