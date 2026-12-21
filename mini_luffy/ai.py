@@ -186,10 +186,14 @@ async def should_respond(message):
             return False
     return False
 
-def is_rate_limited(user_id):
+def is_rate_limited(user_id, seconds=None):
+    """Per-user AI cooldown. The bot owner has full access and no quota/cooldown."""
+    if user_id == OWNER_ID:
+        return False
+    cooldown = RATE_LIMIT_SECONDS if seconds is None else seconds
     now = time.time()
     last = last_ai_use.get(user_id, 0)
-    if now - last < RATE_LIMIT_SECONDS:
+    if now - last < cooldown:
         return True
     last_ai_use[user_id] = now
     return False
@@ -216,7 +220,7 @@ def build_system_prompt(message):
     return system_prompt, profile, nickname
 
 
-def build_messages(message, prompt):
+def build_messages(message, prompt, force_web_search=False):
     system_prompt, profile, nickname = build_system_prompt(message)
     messages = [{"role": "system", "content": system_prompt}]
 
@@ -315,7 +319,7 @@ def build_messages(message, prompt):
                 ),
             })
 
-    if needs_web_search(prompt):
+    if force_web_search or needs_web_search(prompt):
         results = web_search(prompt)
         if results:
             messages.append({

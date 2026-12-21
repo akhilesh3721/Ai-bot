@@ -19,7 +19,7 @@ comment one out to check whether a bug comes from it.
 | Fun + tic-tac-toe                      | `games.py` |
 | Moderation                             | `modcases.py` (cases/log), `modpanel.py` (panel UI), `moderation.py` (commands) |
 | Music                                  | `music/` – `settings`, `node` (Lavalink), `player`, `card`, `views`, `events`, `cmd_play`, `cmd_controls`, `cmd_effects`, `cmd_queue`, `playlists` |
-| Guess-the-song, reminders, summarize   | `songgame.py`, `utility.py` |
+| Guess-the-song, reminders, summarize, deep research | `songgame.py`, `utility.py` |
 
 ## Deployment
 
@@ -35,15 +35,26 @@ See [DEPLOY.md](DEPLOY.md) for step-by-step Wispbyte hosting instructions.
 ## AI behavior
 
 - Uses the free NVIDIA NIM OpenAI-compatible API (`https://integrate.api.nvidia.com/v1`,
-  key from `build.nvidia.com/settings`). Primary model is `qwen/qwen4-35b-a3b` with
-  automatic fallback to `nvidia/nemotron-3.5-super-vl-120b-a12b`,
-  `z-ai/glm-5.3-flash`, and `moonshotai/kimi-k3.1-pro`. Override the chain via
-  `CHAT_MODELS=model/a,model/b` and the vision chain via `VISION_MODEL`.
-- Reasoning is disabled or kept minimal per model so short Discord replies don't
-  spend their token budget on hidden reasoning.
+  key from `build.nvidia.com/settings`). Fast chat: primary `minimaxai/minimax-m3.1-flash`
+  with automatic fallback to `qwen/qwen4-35b-a3b`; vision uses the same multimodal chain.
+  Override with `CHAT_MODELS=model/a,model/b` and `VISION_MODEL`.
+- `/ask-deep <question>` (or `,ask-deep <question>`) is the opt-in deep web-research
+  command. It uses `moonshotai/kimi-k3.1-pro` (slower, best research quality) with
+  `qwen/qwen4-35b-a3b` as fallback; override with `DEEP_MODELS=model/a,model/b`.
+  Kimi is never used in the default chat chain.
+- Each model has its own free-tier rate limit (~40 requests/minute), so normal chat,
+  deep research, and fallbacks don't all compete for one model's quota.
+- Per-user cooldowns limit AI abuse (5s for normal replies, 15s for `/ask-deep`);
+  the bot owner bypasses cooldowns and has no quota. Slash AI commands defer the
+  interaction immediately before slow work.
+- On a 429, timeout, error, or empty reply, the request retries once on the fallback
+  model instead of retrying the same model. Reasoning is disabled/kept minimal per
+  model where its NIM schema supports it, so short replies don't spend tokens on
+  hidden thinking.
 - Prompt includes IST date/time, richer remembered facts, recent channel history
   (user and bot messages), quoted reply context, and smarter Tavily web search
-  with an answer summary.
+  with an answer summary. `/ask-deep` always runs web search when `TAVILY_API_KEY`
+  is configured and also reads links included in the question.
 - Image attachments answer the user's caption/question using the full persona and
   context, not just a generic description.
 - **External links:** any `http(s)` URL in the message is fetched server-side and its readable
@@ -51,7 +62,8 @@ See [DEPLOY.md](DEPLOY.md) for step-by-step Wispbyte hosting instructions.
   response cap, HTML script/style stripped). Localhost/private-network targets, credential URLs,
   unsupported binary content types, and unsafe redirects are blocked. Works without a Tavily key;
   search queries still use `TAVILY_API_KEY` when set.
-- Requests time out after 30s (one retry) and empty model replies trigger fallback.
+- Requests time out after 30s (deep research 60s) with no same-model SDK retry;
+  a 429/timeout/error retries once on the fallback model.
 
 ## Music UI (Components V2)
 

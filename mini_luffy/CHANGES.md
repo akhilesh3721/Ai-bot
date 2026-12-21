@@ -2,8 +2,12 @@
 
 ## AI provider
 - Switched AI chat and vision from OpenRouter to the free NVIDIA NIM OpenAI-compatible API (`https://integrate.api.nvidia.com/v1`, `NVIDIA_API_KEY`).
-- Default chain: `qwen/qwen4-35b-a3b` -> `nvidia/nemotron-3.5-super-vl-120b-a12b` -> `z-ai/glm-5.3-flash` -> `moonshotai/kimi-k3.1-pro`.
-- Model-specific reasoning controls keep short Discord replies from spending the token budget on hidden thinking.
+- Default chain: `minimaxai/minimax-m3.1-flash` (primary) -> `qwen/qwen4-35b-a3b` (fallback). Vision uses the same multimodal pair.
+- Added `/ask-deep` (and `,ask-deep`) deep web-research command using `moonshotai/kimi-k3.1-pro` only there, with `qwen/qwen4-35b-a3b` fallback.
+- Split models across separate free-tier rate limits; disabled same-model SDK retries so 429/timeout retries once on the fallback.
+- Added per-user AI cooldowns (15s for deep research) with full owner bypass.
+- Slash AI commands (`/ask-deep`, `/summarize`) defer interactions immediately to avoid Discord's 3-second timeout.
+- Model-specific reasoning controls keep short Discord replies from spending the token budget on hidden thinking where supported.
 
 ## Lyrics
 - `,lyrics` (`,ly`, `/lyrics`) is now registered in `app.py` FEATURES (it was never loaded before).

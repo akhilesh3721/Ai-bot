@@ -96,7 +96,10 @@ SUMMARY_MAX_TOKENS = 350
 CHANNEL_HISTORY_LIMIT = 16   # rolling messages kept per channel for context
 CHANNEL_HISTORY_MSG_CHAR_CAP = 240    # per-message cap when stored
 CHANNEL_HISTORY_TOTAL_CHAR_CAP = 1600  # cap on combined history text sent to the model
-RATE_LIMIT_SECONDS = 5       # min seconds between AI replies per user
+RATE_LIMIT_SECONDS = 5       # min seconds between AI replies per user (owner bypasses)
+DEEP_RATE_LIMIT_SECONDS = 15  # longer cooldown for the slow deep-research command
+DEEP_TIMEOUT_SECONDS = 60.0   # Kimi K3.1 Pro is slower; give deep research extra time
+DEEP_MAX_TOKENS = 800
 
 # Prompts this short/simple skip memory + channel history injection entirely
 # (greetings don't need context, and this is where most wasted tokens go)
@@ -106,23 +109,30 @@ SIMPLE_PROMPT_PATTERN = re.compile(
 )
 
 # Free NVIDIA NIM API models (base URL: https://integrate.api.nvidia.com/v1).
-# Primary model tried first, then fallbacks in order if one errors out.
-# Override the chain without touching code: CHAT_MODELS="model/a,model/b"
+# Each model has its own free-tier rate limit (~40 requests/minute), so fast chat
+# stays on MiniMax + Qwen while slow Kimi is reserved for /ask-deep research.
+# Override any chain without touching code via the env vars shown.
 _DEFAULT_CHAT_MODELS = [
-    "qwen/qwen4-35b-a3b",                         # fast 35B-A3B multimodal model
-    "nvidia/nemotron-3.5-super-vl-120b-a12b",     # stronger vision/reasoning fallback
-    "z-ai/glm-5.3-flash",                         # multimodal fallback
-    "moonshotai/kimi-k3.1-pro",                   # heavy vision fallback
+    "minimaxai/minimax-m3.1-flash",  # primary: fast multimodal chat/coding
+    "qwen/qwen4-35b-a3b",            # fallback: small, quick, separate rate limit
 ]
 CHAT_MODELS = [m.strip() for m in os.getenv("CHAT_MODELS", "").split(",") if m.strip()] or _DEFAULT_CHAT_MODELS
 
-VISION_MODEL = (os.getenv("VISION_MODEL") or "qwen/qwen4-35b-a3b").strip()
+VISION_MODEL = (os.getenv("VISION_MODEL") or "minimaxai/minimax-m3.1-flash").strip()
 VISION_MODELS = list(dict.fromkeys([
     VISION_MODEL,
+    "minimaxai/minimax-m3.1-flash",
     "qwen/qwen4-35b-a3b",
-    "nvidia/nemotron-3.5-super-vl-120b-a12b",
-    "moonshotai/kimi-k3.1-pro",
 ]))
+
+# Deep research is opt-in only: Kimi K3.1 Pro is strongest at web research but slow,
+# so it must never be part of the default chat chain.
+_DEFAULT_DEEP_MODELS = [
+    "moonshotai/kimi-k3.1-pro",      # deep research primary
+    "qwen/qwen4-35b-a3b",            # fast fallback if Kimi 429s or times out
+]
+DEEP_MODELS = [m.strip() for m in os.getenv("DEEP_MODELS", "").split(",") if m.strip()] or _DEFAULT_DEEP_MODELS
+DEEP_MODEL = DEEP_MODELS[0]
 
 WEB_SEARCH_TRIGGERS = (
     "latest", "today", "tonight", "yesterday", "news", "price", "weather",

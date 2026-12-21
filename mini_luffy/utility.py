@@ -1,8 +1,17 @@
 import asyncio
+import types
 
-from .ai import filter_cursed_words
+from .ai import PROMPT_CHAR_CAP, build_messages, filter_cursed_words, is_rate_limited
 from .aigate import ai_allowed_ctx, locked_text
-from .config import SUMMARY_MAX_TOKENS, TIME_PATTERN, TIME_UNITS
+from .config import (
+    DEEP_MAX_TOKENS,
+    DEEP_MODELS,
+    DEEP_RATE_LIMIT_SECONDS,
+    DEEP_TIMEOUT_SECONDS,
+    SUMMARY_MAX_TOKENS,
+    TIME_PATTERN,
+    TIME_UNITS,
+)
 from .core import bot
 from .llm import chat_async
 
@@ -45,12 +54,81 @@ async def remindme(ctx, time_str: str, *, text):
 
     _spawn_reminder(fire_reminder())
 
+DEEP_RESEARCH_PROMPT = (
+    "DEEP RESEARCH MODE: Research the user's question using the supplied web results and fetched pages. "
+    "Give a clear, accurate answer with the key facts, brief reasoning, and source links when available. "
+    "Say what is uncertain or missing instead of guessing. Keep it Discord-friendly "
+    "(under ~250 words, short paragraphs or bullets)."
+)
+
+
+@bot.command(name="ask-deep")
+async def ask_deep(ctx, *, question: str):
+    """Deep web research with Kimi K3.1 Pro; only used by this opt-in command."""
+    if not ai_allowed_ctx(ctx):
+        await ctx.send(locked_text())
+        return
+    question = (question or "").strip()[:PROMPT_CHAR_CAP]
+    if not question:
+        await ctx.send("❌ Ask me a question to research: `/ask-deep <question>`")
+        return
+    if is_rate_limited(ctx.author.id, DEEP_RATE_LIMIT_SECONDS):
+        msg = f"⏳ Slow down a bit - try again in about {DEEP_RATE_LIMIT_SECONDS}s."
+        if getattr(ctx, "interaction", None) is not None:
+            await ctx.send(msg, ephemeral=True)
+        else:
+            await ctx.send(msg)
+        return
+
+    # Acknowledge the slash interaction immediately, before slow search/fetch/LLM work.
+    await ctx.defer()
+    try:
+        is_interaction = getattr(ctx, "interaction", None) is not None
+        raw_content = question if is_interaction else (getattr(ctx.message, "content", "") or question)
+        ai_message = types.SimpleNamespace(
+            author=ctx.author,
+            channel=ctx.channel,
+            guild=ctx.guild,
+            content=raw_content,
+            mentions=getattr(getattr(ctx, "message", None), "mentions", None) or [],
+            attachments=[],
+            reference=None,
+            id=getattr(getattr(ctx, "message", None), "id", 0) or 0,
+        )
+        messages = await asyncio.to_thread(build_messages, ai_message, question, force_web_search=True)
+        if messages and messages[-1].get("role") == "user":
+            messages.insert(-1, {"role": "system", "content": DEEP_RESEARCH_PROMPT})
+        reply, _ = await chat_async(
+            messages,
+            DEEP_MAX_TOKENS,
+            temperature=0.4,
+            models=DEEP_MODELS,
+            stat="deep_uses",
+            timeout=DEEP_TIMEOUT_SECONDS,
+        )
+        reply = filter_cursed_words(reply or "I couldn't find a good answer for that.")[:2000]
+        await ctx.send(reply)
+        try:
+            from .events import remember_bot_reply
+            remember_bot_reply(ctx.channel.id, reply)
+        except Exception:
+            pass
+    except Exception as e:
+        print(f"Ask-deep error: {e!r}")
+        try:
+            await ctx.send("❌ Deep research failed right now. Try again in a bit.")
+        except Exception:
+            pass
+
+
 # --- SUMMARIZE ---
 @bot.command()
 async def summarize(ctx, count: int = 20):
     if not ai_allowed_ctx(ctx):
         await ctx.send(locked_text())
         return
+    # Defer slash interactions before history/LLM work so slow replies don't time out.
+    await ctx.defer()
     count = max(1, min(count, 100))
     try:
         messages = [m async for m in ctx.channel.history(limit=count) if not m.author.bot]

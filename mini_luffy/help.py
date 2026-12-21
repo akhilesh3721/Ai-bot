@@ -24,6 +24,7 @@ HELP_CATEGORIES = {
             ("remember <text>", "Save something to memory"),
             ("image <prompt>", "Generate an image (FLUX)"),
             ("summarize [count]", "Summarize the last N messages (default 20)"),
+            ("ask-deep <question>", "Deep web research with Kimi K3.1 Pro (slower; best for hard/current questions)"),
             ("remindme <10m|2h|30s|1d> <text>", "Timed reminder"),
             ("8ball <question>", "Ask the magic 8-ball"),
             ("roast [@user]", "Playful roast"),

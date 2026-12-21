@@ -9,7 +9,7 @@ from .store import load_int_keys, load_json, save_json
 channel_history = defaultdict(lambda: deque(maxlen=CHANNEL_HISTORY_LIMIT))
 last_ai_use = {}  # user_id -> timestamp
 STATS_FILE = "bot_stats.json"
-STAT_KEYS = ("messages", "prompt_tokens", "completion_tokens", "fallback_uses", "vision_uses", "smart_react_uses")
+STAT_KEYS = ("messages", "prompt_tokens", "completion_tokens", "fallback_uses", "vision_uses", "smart_react_uses", "deep_uses")
 
 def load_stats():
     data = load_json(STATS_FILE)

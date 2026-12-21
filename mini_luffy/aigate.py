@@ -1,4 +1,4 @@
-"""AI lock: the AI features (mention/reply chat, image descriptions, ,summarize, smart reactions,
+"""AI lock: the AI features (mention/reply chat, image descriptions, ,summarize, ,ask-deep, smart reactions,
 ,cook/,chill modes) are OFF in every server until the bot owner unlocks that server.
 
 Owner flow:

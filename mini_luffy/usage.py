@@ -42,6 +42,7 @@ USAGE = {
     "playlist add": ",playlist add <name> <song/URL>",
     "playlist remove": ",playlist remove <name> <position>",
     "playlist play": ",playlist play <name>",
+    "ask-deep": ",ask-deep <question>",
 }
 
 

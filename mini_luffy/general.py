@@ -220,6 +220,7 @@ async def stats(ctx):
     embed.add_field(name="AI text replies", value=str(bot_stats.get("messages", 0)), inline=True)
     embed.add_field(name="Vision (image) replies", value=str(bot_stats.get("vision_uses", 0)), inline=True)
     embed.add_field(name="Smart-react calls", value=str(bot_stats.get("smart_react_uses", 0)), inline=True)
+    embed.add_field(name="Deep research calls", value=str(bot_stats.get("deep_uses", 0)), inline=True)
     embed.add_field(name="Fallback model uses", value=str(bot_stats.get("fallback_uses", 0)), inline=True)
     embed.add_field(name="Prompt tokens", value=f"{bot_stats.get('prompt_tokens', 0):,}", inline=True)
     embed.add_field(name="Completion tokens", value=f"{bot_stats.get('completion_tokens', 0):,}", inline=True)
@@ -227,7 +228,7 @@ async def stats(ctx):
     embed.set_footer(text="Stats persist across restarts")
     await ctx.send(embed=embed)
 
-@bot.command()
+@bot.command(with_app_command=False)
 async def leaveall(ctx, confirm: str = None):
     """Owner-only: leave every server the bot is in (except this one). Requires confirmation."""
     if ctx.author.id != OWNER_ID:

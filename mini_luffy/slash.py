@@ -35,7 +35,6 @@ SLASH_DESCRIPTIONS = {
     "mode": "Show the AI's current mode.",
     "ship": "Calculate compatibility between two members.",
     "tictactoe": "Challenge another member to a multiplayer Tic-Tac-Toe match.",
-    "leaveall": "Owner-only: leave every server except the current one.",
     "timeout": "Temporarily timeout a member.",
     "unmute": "Remove a member's timeout.",
     "warn": "Warn a member and record a moderation case.",
@@ -111,6 +110,7 @@ SLASH_DESCRIPTIONS = {
     "guessthesongleaderboard": "View the music guessing leaderboard.",
     "remindme": "Set a reminder for a future time.",
     "summarize": "Summarize recent messages in this channel.",
+    "ask-deep": "Deep web research with Kimi K3.1 Pro (slower; best for hard/current questions).",
 }
 
 
