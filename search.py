@@ -39,13 +39,22 @@ def web_search(query: str) -> str:
         return ""
 
     try:
-        result = client.search(query=query, max_results=3)
-        return "".join(
-            f"Title: {item.get('title', '')}\n"
-            f"Content: {item.get('content', '')}\n"
-            f"Source: {item.get('url', '')}\n\n"
-            for item in result.get("results", [])
+        result = client.search(
+            query=query,
+            max_results=5,
+            search_depth="basic",
+            include_answer=True,
         )
+        parts = []
+        answer = result.get("answer")
+        if isinstance(answer, str) and answer.strip():
+            parts.append(f"Quick answer: {answer.strip()}\n\n")
+        for item in result.get("results", []):
+            title = str(item.get("title", "")).strip()
+            content = str(item.get("content", "")).strip()[:800]
+            url = str(item.get("url", "")).strip()
+            parts.append(f"Title: {title}\nContent: {content}\nSource: {url}\n\n")
+        return "".join(parts)
     except Exception as exc:
         print(f"Web search unavailable: {exc}")
         return ""

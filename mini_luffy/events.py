@@ -4,9 +4,9 @@ from memory import bump_interaction, remember_fact, save_memory, set_nickname
 
 from .aigate import ai_allowed, locked_notice_due, locked_text
 from .ai import build_messages, clean_prompt, detect_language_style, filter_cursed_words, is_command_message, is_rate_limited, parse_remember_command, should_respond
-from .config import BLOCKED_MESSAGE, CHANNEL_HISTORY_MSG_CHAR_CAP, MODE_MAX_TOKENS, MODE_TEMPERATURE, REPLY_MAX_TOKENS, VISION_MAX_TOKENS, VISION_MODEL
+from .config import BLOCKED_MESSAGE, CHANNEL_HISTORY_MSG_CHAR_CAP, MODE_MAX_TOKENS, MODE_TEMPERATURE, REPLY_MAX_TOKENS, VISION_MAX_TOKENS, VISION_MODELS
 from .core import bot
-from .llm import chat_async, complete
+from .llm import chat_async
 from .music.card import disable_now_playing
 from .music.cmd_lyrics import stop_live
 from .music.cmd_queue import handle_song_request
@@ -49,6 +49,16 @@ async def on_voice_state_update(member, before, after):
         cancel_idle_disconnect(guild_id)
         stop_live(guild_id)
         await disable_now_playing(guild_id)
+
+def remember_bot_reply(channel_id, text):
+    if not text:
+        return
+    bot_name = getattr(getattr(bot, "user", None), "display_name", None) or "Mini Luffy"
+    try:
+        channel_history[channel_id].append((bot_name, str(text)[:CHANNEL_HISTORY_MSG_CHAR_CAP]))
+    except Exception:
+        pass
+
 
 # --- AI CHAT ---
 @bot.event
@@ -112,6 +122,8 @@ async def on_message(message):
         await message.reply("⏳ Slow down a bit, give me a few seconds.", mention_author=False)
         return
 
+    prompt = clean_prompt(message)
+
     # IMAGE ANALYSIS (only for actual image attachments)
     image_attachment = None
     for attachment in message.attachments:
@@ -121,22 +133,37 @@ async def on_message(message):
             image_attachment = attachment
             break
     if image_attachment is not None:
-        vision_messages = [{
-            "role": "user",
-            "content": [
-                {"type": "text", "text": (
-                    "Describe this image concisely (1-3 sentences): people/actions, "
-                    "animals, Minecraft content, screenshot contents, or text shown."
-                )},
-                {"type": "image_url", "image_url": {"url": image_attachment.url}},
-            ],
-        }]
+        if prompt.strip() != "Hello":
+            vision_text = (
+                f"[The user attached an image] {prompt} - use the image to answer them directly, "
+                "following your normal personality and rules."
+            )
+        else:
+            vision_text = (
+                "[The user attached an image] Describe what's in this image concisely (1-3 sentences): "
+                "people/actions, animals, Minecraft content, screenshot contents, or text shown. "
+                "Add a short natural reaction if it's funny or interesting."
+            )
         try:
+            vision_messages = await asyncio.to_thread(build_messages, message, vision_text)
+            vision_messages[-1] = {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": vision_text},
+                    {"type": "image_url", "image_url": {"url": image_attachment.url}},
+                ],
+            }
             async with message.channel.typing():
-                result = await asyncio.to_thread(
-                    complete, VISION_MODEL, vision_messages, VISION_MAX_TOKENS, stat="vision_uses"
+                result, _ = await chat_async(
+                    vision_messages,
+                    VISION_MAX_TOKENS,
+                    temperature=0.5,
+                    models=VISION_MODELS,
+                    stat="vision_uses",
                 )
-            await message.reply((filter_cursed_words(result) or "I couldn't describe that image.")[:2000], mention_author=False)
+            reply_text = (filter_cursed_words(result) or "I couldn't describe that image.")[:2000]
+            await message.reply(reply_text, mention_author=False)
+            remember_bot_reply(message.channel.id, reply_text)
         except Exception as e:
             print(f"Vision Error: {e}")
             try:
@@ -151,8 +178,6 @@ async def on_message(message):
             pass
         return
 
-    prompt = clean_prompt(message)
-
     # "remember that I'm Akhil" / "call me Akhil" / "remember I like anime" are handled
     # deterministically (no LLM call) so the action always actually happens.
     user_id, username = message.author.id, message.author.name
@@ -166,12 +191,16 @@ async def on_message(message):
             await asyncio.to_thread(remember_fact, user_id, username, value)
             text = f"Noted - I'll remember that: *{value}*"
         await message.reply(text, mention_author=False)
+        remember_bot_reply(message.channel.id, text)
 
     await asyncio.to_thread(bump_interaction, user_id, username, detect_language_style(prompt))
-    await asyncio.to_thread(save_memory, user_id, username, prompt)
     if remember_action:
+        await asyncio.to_thread(save_memory, user_id, username, prompt)
         return
+    # Build the prompt BEFORE saving this message so memory doesn't include the
+    # current message as its own "previous memory".
     messages = await asyncio.to_thread(build_messages, message, prompt)
+    await asyncio.to_thread(save_memory, user_id, username, prompt)
 
     try:
         async with message.channel.typing():
@@ -184,6 +213,7 @@ async def on_message(message):
             reply = reply or "I couldn't think of a response."
             reply = filter_cursed_words(reply)
         await message.reply(reply[:2000], mention_author=False)
+        remember_bot_reply(message.channel.id, reply)
 
     except Exception as e:
         print(str(e))

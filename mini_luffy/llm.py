@@ -6,7 +6,12 @@ from .config import CHAT_MODELS, OPENROUTER_API_KEY
 from .storage import bot_stats, save_stats
 
 
-client = OpenAI(api_key=OPENROUTER_API_KEY, base_url="https://openrouter.ai/api/v1")
+client = OpenAI(
+    api_key=OPENROUTER_API_KEY,
+    base_url="https://openrouter.ai/api/v1",
+    timeout=30.0,
+    max_retries=1,
+)
 _stats_lock = threading.RLock()
 
 
@@ -30,15 +35,19 @@ def complete(model, messages, max_tokens, temperature=0.6, stat="messages"):
             save_stats()
         except Exception as e:
             print(f"Couldn't save bot stats: {e!r}")
-    return resp.choices[0].message.content
+    text = resp.choices[0].message.content
+    return text if isinstance(text, str) else ""
 
 
-def chat_with_fallback(messages, max_tokens, temperature=0.6):
-    """Try each model in CHAT_MODELS until one succeeds. Returns (text, model_used)."""
+def chat_with_fallback(messages, max_tokens, temperature=0.6, models=None, stat="messages"):
+    """Try each model in order until one gives a real reply. Returns (text, model_used)."""
+    chain = list(models or CHAT_MODELS)
     last_error = None
-    for i, model in enumerate(CHAT_MODELS):
+    for i, model in enumerate(chain):
         try:
-            text = complete(model, messages, max_tokens, temperature)
+            text = complete(model, messages, max_tokens, temperature, stat=stat)
+            if not text.strip():
+                raise ValueError("model returned an empty response")
         except Exception as e:
             last_error = e
             print(f"Model {model} failed: {e}")
@@ -52,8 +61,10 @@ def chat_with_fallback(messages, max_tokens, temperature=0.6):
                     print(f"Couldn't save bot stats: {e!r}")
             print(f"⚠️ Fell back to model: {model}")
         return text, model
-    raise last_error
+    raise last_error or RuntimeError("No AI models configured")
 
 
-async def chat_async(messages, max_tokens, temperature=0.6):
-    return await asyncio.to_thread(chat_with_fallback, messages, max_tokens, temperature)
+async def chat_async(messages, max_tokens, temperature=0.6, models=None, stat="messages"):
+    return await asyncio.to_thread(
+        chat_with_fallback, messages, max_tokens, temperature, models, stat
+    )

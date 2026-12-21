@@ -24,6 +24,19 @@ comment one out to check whether a bug comes from it.
 
 See [DEPLOY.md](DEPLOY.md) for step-by-step Wispbyte hosting instructions.
 
+## AI behavior
+
+- Primary model is `google/gemini-3.8-flash` with automatic fallback to
+  `google/gemini-3-flash-preview`, `deepseek/deepseek-v4-flash`, and
+  `deepseek/deepseek-chat`. Override the chain via `CHAT_MODELS=model/a,model/b`
+  and the vision chain via `VISION_MODEL`.
+- Prompt includes IST date/time, richer remembered facts, recent channel history
+  (user and bot messages), quoted reply context, and smarter Tavily web search
+  with an answer summary.
+- Image attachments answer the user's caption/question using the full persona and
+  context, not just a generic description.
+- Requests time out after 30s (one retry) and empty model replies trigger fallback.
+
 ## Music UI (Components V2)
 
 - Now Playing / Controls cards follow the Groove-Music layout: clickable track title, quoted
