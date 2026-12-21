@@ -117,7 +117,7 @@ def get_server_context(message) -> str:
     them naturally (e.g. reacting to hype with a server's own hype emoji)."""
     guild = getattr(message, "guild", None)
     if guild is None:
-        return "Context: this is a Direct Message - there is no server, so don't use any server-specific emojis."
+        return "Context: no server information is available."
 
     channel_name = getattr(getattr(message, "channel", None), "name", None) or "unknown"
     lines = [f"Server: {getattr(guild, 'name', 'unknown')} | Channel: #{channel_name}"]

@@ -50,10 +50,9 @@ async def _set_ai_mode(ctx, mode):
             ai_modes[key] = previous
         await ctx.send(f"❌ Couldn't save that AI mode: {e}")
         return
-    scope = "this server" if ctx.guild else "your DMs"
     text = MODE_ANNOUNCE[mode].format(p=_ctx_prefix(ctx))
     if mode != "normal":
-        text += f"\n-# Applies to AI replies in {scope}."
+        text += "\n-# Applies to AI replies in this server."
     await ctx.send(text)
 
 @bot.command(name="cook")

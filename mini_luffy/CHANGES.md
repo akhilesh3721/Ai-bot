@@ -12,7 +12,7 @@
 - New: `,case <id>`, `,reason <id> <text>` (`,editcase`), `,unwarn <id>`, `,clearwarns @user`, `,unban <user>`.
 - Removed warnings stay in history (struck through) but no longer count as active.
 - Shared hierarchy check: can't act on yourself, the bot, the server owner, or equal/higher roles (kick/ban/softban/timeout).
-- Target is DM'd (best effort) on warn/timeout/kick/ban/softban - sent before kick/ban so it can actually arrive.
+- Moderation actions are recorded in cases/mod-log only; no DM notifications are sent.
 - Per-type emoji/colour table; one card builder for the reply and the mod-log (no more duplicate code).
 - Confirmation card: 15s, shows "timed out" instead of leaving dead buttons; long reasons are trimmed.
 - Mod panel "Cases" button uses the pager; warning count ignores removed warnings.

@@ -6,7 +6,7 @@ from .core import bot
 from .embeds import style_embed
 from .modcases import (
     CasesPager, add_case, build_case_result_embed, has_mod_permission, member_cases,
-    notify_target, post_mod_log_to_guild,
+    post_mod_log_to_guild,
 )
 from .v2 import LuffyPanel, panel_button
 
@@ -60,7 +60,6 @@ class ModerationReasonModal(discord.ui.Modal):
             case = add_case(guild.id, "warn", interaction.user.id, target.id, reason)
             result = build_case_result_embed(case, "Warn", interaction.user, target)
             await post_mod_log_to_guild(guild, interaction.user, case, "Warn")
-            await notify_target(target, guild, "You were warned", reason)
             try:
                 await interaction.edit_original_response(embed=result)
             except Exception:
@@ -111,7 +110,6 @@ class ModerationReasonModal(discord.ui.Modal):
         case = add_case(guild.id, "timeout", interaction.user.id, target.id, reason, duration)
         result = build_case_result_embed(case, "Timeout", interaction.user, target)
         await post_mod_log_to_guild(guild, interaction.user, case, "Timeout")
-        await notify_target(target, guild, "You were timed out", reason, duration=duration)
         try:
             await interaction.edit_original_response(embed=result)
         except Exception:

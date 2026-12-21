@@ -2,7 +2,7 @@
 ,cook/,chill modes) are OFF in every server until the bot owner unlocks that server.
 
 Owner flow:
-  ,aicode [uses]        -> generates a code (sent to your DMs). Default 1 use, max 25.
+  ,aicode [uses]        -> generates a code in the current channel (run in a private channel). Default 1 use, max 25.
   ,unlockai             -> (owner) unlock the current server directly, no code needed
   ,lockai [server_id]   -> (owner) lock the current / given server again
   ,ailist               -> (owner) unlocked servers + how many codes are still unused
@@ -45,16 +45,16 @@ def is_ai_unlocked(guild_id):
     return str(guild_id) in _data["guilds"]
 
 def ai_allowed(message):
-    """The one check every AI feature calls. DMs are owner-only."""
-    if message.guild is None:
-        return message.author.id == OWNER_ID
-    return is_ai_unlocked(message.guild.id)
+    """The one check every AI feature calls. Server-only."""
+    guild = getattr(message, "guild", None)
+    if guild is None:
+        return False
+    return is_ai_unlocked(guild.id)
 
 def ai_allowed_ctx(ctx):
     guild = getattr(ctx, "guild", None)
-    author = getattr(ctx, "author", None)
     if guild is None:
-        return author is not None and author.id == OWNER_ID
+        return False
     return is_ai_unlocked(guild.id)
 
 def locked_notice_due(guild_id):
@@ -82,7 +82,7 @@ def _can_manage(ctx):
 
 @bot.command(name="aicode")
 async def aicode(ctx, uses: int = 1):
-    if not _is_owner(ctx):
+    if not _is_owner(ctx) or ctx.guild is None:
         return
     uses = max(1, min(uses, MAX_CODE_USES))
     code = f"LUFFY-{secrets.token_hex(2).upper()}-{secrets.token_hex(2).upper()}"
@@ -90,30 +90,19 @@ async def aicode(ctx, uses: int = 1):
     _data["codes"][code_hash] = {"uses": uses, "created": int(time.time())}
     _save()
     try:
-        await ctx.author.send(
+        await ctx.send(
             f"🔑 New AI unlock code (**{uses}** use{'s' if uses != 1 else ''}):\n`{code}`\n"
-            f"Redeem with `,unlockai {code}` in the server."
+            f"Redeem with `,unlockai {code}` in the target server. "
+            f"Use this in a private channel and delete the message once you've shared it."
         )
     except Exception:
-        # Couldn't DM: don't leak the code into a public channel; revoke it instead.
         _data["codes"].pop(code_hash, None)
         _save()
-        try:
-            await ctx.send("❌ I couldn't DM you the code (DMs closed?). Open your DMs and try again.")
-        except Exception:
-            pass
-        return
-    if ctx.guild:
-        try:
-            await ctx.send("🔑 Code generated - check your DMs.")
-        except Exception:
-            pass
 
 
 @bot.command(name="unlockai")
 async def unlockai(ctx, code: str = None):
     if ctx.guild is None:
-        await ctx.send("❌ Run this inside the server you want to unlock.")
         return
     gid = str(ctx.guild.id)
     if is_ai_unlocked(ctx.guild.id):
@@ -195,6 +184,5 @@ async def revokecodes(ctx):
 @bot.command(name="aistatus")
 async def aistatus(ctx):
     if ctx.guild is None:
-        await ctx.send("🔓 AI is available in DMs for the owner only.")
         return
     await ctx.send("🔓 AI is **unlocked** on this server." if is_ai_unlocked(ctx.guild.id) else locked_text())

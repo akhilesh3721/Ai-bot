@@ -42,10 +42,6 @@ async def remindme(ctx, time_str: str, *, text):
             await channel.send(f"🔔 {author.mention} reminder: {text_trimmed}")
         except Exception as e:
             print(f"Reminder failed: {e}")
-            try:
-                await author.send(f"🔔 Reminder: {text_trimmed}")
-            except Exception:
-                pass
 
     _spawn_reminder(fire_reminder())
 

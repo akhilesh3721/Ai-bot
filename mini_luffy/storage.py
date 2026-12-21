@@ -92,13 +92,14 @@ def load_ai_modes():
 def save_ai_modes():
     save_json(AI_MODES_FILE, ai_modes)
 
-ai_modes = load_ai_modes()  # "g<guild_id>" (servers) or "u<user_id>" (DMs) -> "cook" | "chill"
+ai_modes = load_ai_modes()  # "g<guild_id>" -> "cook" | "chill"
 
-def mode_key(guild, user):
-    return f"g{guild.id}" if guild else f"u{user.id}"
+def mode_key(guild, user=None):
+    return f"g{guild.id}" if guild is not None else None
 
 def get_ai_mode(message):
-    return ai_modes.get(mode_key(message.guild, message.author), "normal")
+    key = mode_key(message.guild, message.author)
+    return ai_modes.get(key, "normal") if key else "normal"
 
 def get_guild_prefix(message):
     return prefixes.get(message.guild.id, DEFAULT_PREFIX) if message.guild else DEFAULT_PREFIX

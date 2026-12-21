@@ -1,9 +1,11 @@
 
+from discord import app_commands
+
 from .core import bot
 
 
 SLASH_DESCRIPTIONS = {
-    "aicode": "Owner-only: generate an AI unlock code and DM it to you.",
+    "aicode": "Owner-only: generate a server AI unlock code.",
     "unlockai": "Unlock AI on this server with an owner code, or directly as owner.",
     "lockai": "Owner-only: lock AI again on this or another server.",
     "ailist": "Owner-only: list unlocked servers and unused AI codes.",
@@ -88,7 +90,7 @@ SLASH_DESCRIPTIONS = {
     "rewind": "Move playback backward by a number of seconds.",
     "forward": "Move playback forward by a number of seconds.",
     "replay": "Restart the current track from the beginning.",
-    "grab": "DM yourself the current track's link and details.",
+    "grab": "Show the current track's link and details.",
     "trackinfo": "Show detailed information about the current track.",
     "fairplay": "Toggle round-robin queueing by requester.",
     "clearupcoming": "Clear upcoming tracks without stopping the current track.",
@@ -121,3 +123,12 @@ def apply_slash_descriptions():
         if description is None:
             description = f"Run the {command.name} command."
         command.description = description[:100]
+        try:
+            command.guild_only = True
+            contexts = command.allowed_contexts or app_commands.AppCommandContext()
+            contexts.guild = True
+            contexts.dm_channel = False
+            contexts.private_channel = False
+            command.allowed_contexts = contexts
+        except Exception:
+            pass

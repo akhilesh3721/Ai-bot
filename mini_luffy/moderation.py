@@ -7,7 +7,7 @@ from .core import bot
 from .modcases import (
     MAX_REASON_LENGTH, MAX_TIMEOUT_SECONDS, MOD_PERMS, CasesPager, active_warning_count, add_case, ask_confirmation,
     build_case_detail_embed, build_case_result_embed, get_case, has_mod_permission, hierarchy_error,
-    is_active_warn, member_cases, mod_cases, mod_log_channels, notify_target, post_mod_log,
+    is_active_warn, member_cases, mod_cases, mod_log_channels, post_mod_log,
     save_mod_cases, save_mod_log_channels,
 )
 
@@ -80,7 +80,6 @@ async def timeout(ctx, member: discord.Member, time_str: str, *, reason: str = N
     result = build_case_result_embed(case, "Timeout", ctx.author, member)
     await _safe_edit(confirm_msg, content=None, embed=result, view=None)
     await post_mod_log(ctx, case, "Timeout")
-    await notify_target(member, ctx.guild, "You were timed out", reason, duration=time_str)
 
 
 @bot.command(aliases=["untimeout"])
@@ -148,7 +147,6 @@ async def warn(ctx, member: discord.Member, *, reason: str = None):
     await _safe_edit(confirm_msg, content=None, embed=result, view=None)
     await post_mod_log(ctx, case, "Warn")
 
-    await notify_target(member, ctx.guild, f"You were warned (warning #{active_warning_count(ctx.guild.id, member.id)})", reason)
 
 
 async def _send_history(ctx, member, warnings_only):
@@ -349,7 +347,6 @@ async def kick(ctx, member: discord.Member, *, reason: str = None):
         await _safe_edit(confirm_msg, content="❌ Cancelled.", embed=None, view=None)
         return
 
-    await notify_target(member, ctx.guild, "You were kicked", reason)  # before the kick - can't DM after
     try:
         await member.kick(reason=f"By {ctx.author} ({ctx.author.id}): {reason or 'No reason provided.'}")
     except discord.Forbidden:
@@ -396,8 +393,6 @@ async def ban(ctx, user: discord.User, *, reason: str = None):
         await _safe_edit(confirm_msg, content="❌ Cancelled.", embed=None, view=None)
         return
 
-    if member:
-        await notify_target(member, ctx.guild, "You were banned", reason)  # before the ban - can't DM after
     try:
         await ctx.guild.ban(user, reason=f"By {ctx.author} ({ctx.author.id}): {reason or 'No reason provided.'}", delete_message_seconds=0)
     except discord.Forbidden:
@@ -521,7 +516,6 @@ async def softban(ctx, member: discord.Member, *, reason: str = None):
         await _safe_edit(confirm_msg, content="❌ Cancelled.", embed=None, view=None)
         return
 
-    await notify_target(member, ctx.guild, "You were softbanned (kicked, recent messages cleared - you can rejoin)", reason)
     banned = False
     try:
         await ctx.guild.ban(member, reason=f"Softban by {ctx.author}: {reason or 'No reason provided.'}", delete_message_seconds=604800)

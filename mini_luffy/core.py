@@ -22,6 +22,12 @@ class LuffyBot(commands.Bot):
 
 bot = LuffyBot(command_prefix=get_prefix, intents=intents, help_command=None)
 
+
+@bot.check
+async def _guild_only_command(ctx):
+    return getattr(ctx, "guild", None) is not None
+
+
 # Keep the existing command implementations while exposing every command in
 # Discord's slash-command menu as well. Hybrid commands support both forms.
 bot.command = bot.hybrid_command

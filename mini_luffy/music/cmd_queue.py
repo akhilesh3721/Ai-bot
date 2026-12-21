@@ -139,15 +139,7 @@ async def grab(ctx):
     embed.add_field(name="Requested by", value=_clip(track_requester(track), 1024), inline=True)
     if getattr(track, "artwork", None):
         embed.set_thumbnail(url=track.artwork)
-    try:
-        await ctx.author.send(embed=embed)
-    except discord.Forbidden:
-        await ctx.send("❌ I couldn't DM you - check your privacy settings.")
-        return
-    except Exception as e:
-        await ctx.send(f"❌ Couldn't DM you that track: {e}")
-        return
-    await ctx.send(f"📬 Sent to your DMs, {ctx.author.mention}.")
+    await ctx.send(embed=embed)
 
 
 @bot.command()

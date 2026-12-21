@@ -234,7 +234,7 @@ async def leaveall(ctx, confirm: str = None):
         await ctx.send(f"❌ Owner-only command. (Your ID: `{ctx.author.id}`, expected: `{OWNER_ID}`)")
         return
 
-    print(f"leaveall triggered by {ctx.author.id} in guild {ctx.guild.id if ctx.guild else 'DM'}")
+    print(f"leaveall triggered by {ctx.author.id} in guild {ctx.guild.id if ctx.guild else 'none'}")
 
     current_guild_id = ctx.guild.id if ctx.guild else None
     targets = [g for g in bot.guilds if g.id != current_guild_id]

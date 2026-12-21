@@ -25,6 +25,13 @@ comment one out to check whether a bug comes from it.
 
 See [DEPLOY.md](DEPLOY.md) for step-by-step Wispbyte hosting instructions.
 
+## Server-only behavior
+
+- Direct messages are ignored; AI chat, commands, moderation, reminders and music all work in servers only.
+- Unlock codes (`,aicode`) are posted in the current channel, so run it in a private channel and delete the message after sharing.
+- `,grab` posts the current track's link/details in the current channel instead of DMing you.
+- Moderation warnings/timeouts/kicks/bans are recorded in cases/mod-log only (no DM notifications).
+
 ## AI behavior
 
 - Primary model is `google/gemini-3.8-flash` with automatic fallback to

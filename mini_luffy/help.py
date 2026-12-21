@@ -76,7 +76,7 @@ HELP_CATEGORIES = {
                 ("remove <position>", "Remove a specific song from the queue"),
                 ("skipto <position>", "Skip straight to a queue position"),
                 ("replay", "Restart the current song from 0:00"),
-                ("grab", "DMs you the current song's info"),
+                ("grab", "Show the current song's link and info"),
                 ("fairplay", "Toggle round-robin queue by requester"),
                 ("musicsetup #channel (,songrequest)", "Manage Server - turn a channel into a jukebox: type a song there to queue it, one message updates in place"),
             ]),
@@ -152,7 +152,7 @@ HELP_CATEGORIES = {
         "description": None,
         "color": discord.Color.dark_gold(),
         "commands": [
-            ("aicode [uses]", "Generate an AI unlock code (sent to your DMs)"),
+            ("aicode [uses]", "Generate an AI unlock code in a private channel"),
             ("unlockai", "Unlock AI on the current server without a code"),
             ("lockai [server_id]", "Lock AI again on this or another server"),
             ("ailist", "List unlocked servers and unused codes"),

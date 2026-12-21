@@ -121,7 +121,7 @@ def active_warning_count(guild_id, user_id):
 
 # --- CARDS ---
 def _case_card(case, action_title, moderator_mention, target_display, avatar_url, color, timestamp=False):
-    """The single card layout shared by the command reply, the mod-log post and the DM-free views."""
+    """The single card layout shared by the command reply, the mod-log post and the message views."""
     embed = discord.Embed(
         title=f"Case #{case.get('id', '?')} • {action_title}",
         description=f"{str(target_display)[:1000]} was processed by {str(moderator_mention)[:1000]}.",
@@ -356,20 +356,6 @@ def hierarchy_error(ctx, member, verb, bot_user_id=None):
     if member_top is not None and bot_top is not None and member_top >= bot_top:
         return f"❌ I can't {verb} someone with an equal or higher role than me."
     return None
-
-
-async def notify_target(target, guild, headline, reason, duration=None):
-    """Best-effort DM so the person knows what happened and why. Never raises (closed DMs are normal)."""
-    lines = [f"{headline} in **{guild.name}**."]
-    if duration:
-        lines.append(f"Duration: **{duration}**")
-    lines.append(f"Reason: {reason or 'No reason provided.'}")
-    embed = discord.Embed(description="\n".join(lines)[:4000], color=discord.Color.orange())
-    try:
-        await target.send(embed=style_embed(embed))
-        return True
-    except Exception:
-        return False
 
 
 class ConfirmView(LuffyPanel):

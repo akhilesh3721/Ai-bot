@@ -65,6 +65,8 @@ def remember_bot_reply(channel_id, text):
 async def on_message(message):
     if message.author.bot:
         return
+    if message.guild is None:
+        return  # DMs are intentionally not supported
 
     if message.author.id in blocked_users:
         if await should_respond(message):
