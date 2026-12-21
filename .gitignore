@@ -14,3 +14,8 @@ venv/
 *.log
 .DS_Store
 Thumbs.db
+
+# Runtime bot data (created on the server; never commit or overwrite)
+# Keeping state files out of git means auto-deploys preserve unlock codes,
+# prefixes, playlists, warnings, profiles, etc.
+*.json

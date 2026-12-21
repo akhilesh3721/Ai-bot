@@ -15,8 +15,9 @@ a startup command, and environment variables.
 
 1. Download this repo as a ZIP from GitHub (**Code → Download ZIP**).
 2. In the server panel open **Files** and upload the ZIP, then extract it (or upload the files directly).
-3. Make sure `bot.py`, `requirements.txt`, `mini_luffy/`, and the JSON data files are in the
-   server's root directory (not inside a nested `project/` or repo-name folder).
+3. Make sure `bot.py`, `requirements.txt`, and `mini_luffy/` are in the server's root directory
+   (not inside a nested `project/` or repo-name folder). Runtime JSON data files are created
+   automatically on first run and are intentionally **not** in the repo.
 
 ## 3. Configure startup
 
@@ -53,8 +54,10 @@ Panel variables take priority over any `.env` file. **Never commit `.env`.**
   account has been inactive for two weeks (files are kept, but the bot goes offline).
 - One Discord bot per free server.
 - Free tier has 512 MB RAM. The bot itself fits; **do not run Lavalink on the same server**.
-- The JSON files (`prefixes.json`, `user_profiles.json`, etc.) are the bot's database — keep a
-  backup from the Files tab occasionally.
+- The JSON files (`prefixes.json`, `user_profiles.json`, `ai_unlocked.json`, etc.) are the bot's
+  database and are gitignored — auto-deploys will not overwrite them. Keep a backup from the
+  Files tab occasionally. If your host wipes files missing from the repo on deploy, restore them
+  from that backup once after updating.
 
 ## Music / Lavalink
 
