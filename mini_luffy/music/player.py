@@ -159,34 +159,52 @@ def schedule_idle_disconnect(player: LuffyPlayer):
 
     task.add_done_callback(_done)
 
+SEARCH_TIMEOUT = 8  # seconds per source; public Lavalink nodes shouldn't stall commands longer
+
+
+async def _search_source(query: str, source: str | None = None):
+    try:
+        kw = {"source": source} if source else {}
+        return await asyncio.wait_for(wavelink.Playable.search(query, **kw), timeout=SEARCH_TIMEOUT)
+    except asyncio.TimeoutError:
+        print(f"[Music] Search timed out ({source or 'youtube'}) for: {query}")
+    except Exception as e:
+        print(f"[Music] Search failed ({source or 'youtube'}): {e}")
+    return None
+
+
 async def search_track(query: str):
-    """Try YouTube first, fall back to SoundCloud on errors/empty results for text searches.
-    A timeout guard keeps a hung Lavalink request from freezing ,play."""
+    """Search for one track/playlist. Direct links use YouTube/default only. Text queries start
+    YouTube and SoundCloud together, prefer YouTube when it answers, and cancel the loser so a
+    slow/hung source can never hold ,play hostage for long."""
     is_direct_link = query.strip().lower().startswith(("http://", "https://"))
     results = None
-
-    try:
-        results = await asyncio.wait_for(wavelink.Playable.search(query), timeout=15)
-    except asyncio.TimeoutError:
-        print(f"[Music] YouTube search timed out for: {query}")
-    except Exception as e:
-        print(f"[Music] YouTube search failed ({e})" + ("" if is_direct_link else " - falling back to SoundCloud"))
-
-    if not results and not is_direct_link:
+    if is_direct_link:
+        results = await _search_source(query)
+    else:
+        yt_task = asyncio.create_task(_search_source(query))
+        sc_task = asyncio.create_task(_search_source(query, "scsearch"))
         try:
-            results = await asyncio.wait_for(wavelink.Playable.search(query, source="scsearch"), timeout=15)
-        except asyncio.TimeoutError:
-            print(f"[Music] SoundCloud search timed out for: {query}")
-            return None
-        except Exception as e:
-            print(f"[Music] SoundCloud fallback also failed: {e}")
-            return None
-
+            results = await yt_task
+            if not results:
+                results = await sc_task
+        finally:
+            for task in (yt_task, sc_task):
+                if not task.done():
+                    task.cancel()
+            for task in (yt_task, sc_task):
+                try:
+                    await task
+                except (asyncio.CancelledError, Exception):
+                    pass
     if not results:
         return None
     if isinstance(results, wavelink.Playlist):
         return results
-    return results[0]
+    try:
+        return results[0]
+    except (TypeError, IndexError):
+        return None
 
 async def search_tracks(query: str, limit: int = 10):
     """Returns a de-duplicated list of individual tracks (YouTube first, topped up from SoundCloud). Never raises."""
@@ -197,7 +215,7 @@ async def search_tracks(query: str, limit: int = 10):
 
     async def _one(**kw):
         try:
-            res = await asyncio.wait_for(wavelink.Playable.search(query, **kw), timeout=12)
+            res = await asyncio.wait_for(wavelink.Playable.search(query, **kw), timeout=SEARCH_TIMEOUT)
         except Exception as e:
             print(f"[Music] search {kw or 'default'} failed: {e}")
             return []

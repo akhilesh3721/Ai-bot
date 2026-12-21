@@ -12,7 +12,7 @@ from .card import (
 )
 from .player import LuffyPlayer, format_duration, has_previous_track, play_previous
 from .playlists import MAX_TRACKS_PER_PLAYLIST, _mutable_user_playlists, get_user_playlists, save_playlists
-from .settings import autoplay_enabled, has_dj_permission, now_playing_views, save_music_settings
+from .settings import autoplay_enabled, has_dj_permission, save_music_settings
 from ..v2 import LuffyPanel, panel_button
 
 
@@ -446,7 +446,7 @@ class MusicControlView(LuffyPanel):
             await _action_failed(interaction, f"❌ Couldn't stop playback: {e}")
             return
         cancel_now_playing_updates(self.guild_id)
-        now_playing_views.pop(self.guild_id, None)
+        self._now_playing_disabled = True  # stay tracked so the next song's card deletes this one
         for child in self.controls:
             child.disabled = True
         try:

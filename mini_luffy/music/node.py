@@ -31,7 +31,7 @@ async def _connect_all(skip_known=True):
 
     async def _one(node):
         try:
-            await asyncio.wait_for(wavelink.Pool.connect(nodes=[node], client=bot, cache_capacity=None), timeout=12)
+            await asyncio.wait_for(wavelink.Pool.connect(nodes=[node], client=bot, cache_capacity=None), timeout=8)
             if node.status is wavelink.NodeStatus.CONNECTED:
                 print(f"✅ Lavalink node connected: {node.identifier}")
             else:
@@ -76,7 +76,7 @@ async def ensure_lavalink_connected() -> bool:
                 if node.status is not wavelink.NodeStatus.CONNECTED
             ]
             if disconnected:
-                await asyncio.wait_for(wavelink.Pool.reconnect(), timeout=45)
+                await asyncio.wait_for(wavelink.Pool.reconnect(), timeout=12)
         except Exception as e:
             print(f"[Music] Lavalink pool reconnect failed: {e!r}")
         if _connected_nodes():

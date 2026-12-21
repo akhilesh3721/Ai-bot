@@ -18,25 +18,46 @@ async def on_wavelink_track_start(payload: wavelink.TrackStartEventPayload):
         return
     cancel_idle_disconnect(player.guild.id)
 
-    try:
-        await apply_filters(player)
-    except Exception as e:
-        print(f"[Music] apply_filters failed: {e}")
+    filter_task = asyncio.create_task(apply_filters(player))
 
     if guessing_active.get(player.guild.id):
+        try:
+            await filter_task
+        except Exception as e:
+            print(f"[Music] apply_filters failed: {e}")
         return  # minigame round in progress - don't spoil the title/artist
 
     # Voice-channel status first and on its own, so a card/send problem can never skip it.
     # (Discord shows the ** markers literally, giving the bold-looking "** Now Playing: ... **" style.)
-    track = getattr(payload, "track", None)
+    # TrackStartEventPayload.track is a freshly decoded copy from Lavalink (no requester extras,
+    # and not the same object as player.current). Prefer the original Playable so requester info
+    # survives and send_now_playing()'s current-track guard doesn't abort every automatic card.
+    track = (
+        getattr(payload, "original", None)
+        or getattr(player, "current", None)
+        or getattr(payload, "track", None)
+    )
     if track is None:
+        try:
+            await filter_task
+        except Exception as e:
+            print(f"[Music] apply_filters failed: {e}")
         return
     title = str(getattr(track, "title", None) or "Unknown track")
-    await update_voice_status(player, f"** Now Playing: {title[:100]} **")
 
+    # Start rendering/posting the card immediately; voice status and filter updates run alongside it.
+    card_task = asyncio.create_task(send_now_playing(player, track))
+    try:
+        await filter_task
+    except Exception as e:
+        print(f"[Music] apply_filters failed: {e}")
+    await update_voice_status(player, f"** Now Playing: {title[:100]} **")
     try:
         recent_tracks[player.guild.id].append(f"{title} - {track_requester(track)}")
-        await send_now_playing(player, track)
+    except Exception as e:
+        print(f"[Music] recent_tracks append failed: {e!r}")
+    try:
+        await card_task
     except Exception as e:
         import traceback
         print(f"[Music] on_wavelink_track_start error: {e!r}")

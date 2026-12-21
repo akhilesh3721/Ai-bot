@@ -27,18 +27,36 @@ def _load_font(size, bold=True):
             continue
     return ImageFont.load_default()
 
+_ARTWORK_CACHE = {}  # url -> PIL.Image or None (failed); small FIFO cache
+_ARTWORK_CACHE_LIMIT = 64
+_ARTWORK_TIMEOUT = aiohttp.ClientTimeout(total=3, connect=1.5, sock_read=2)
+
+
+def _cache_artwork(url, image):
+    if len(_ARTWORK_CACHE) >= _ARTWORK_CACHE_LIMIT and url not in _ARTWORK_CACHE:
+        _ARTWORK_CACHE.pop(next(iter(_ARTWORK_CACHE)), None)
+    _ARTWORK_CACHE[url] = image
+
+
 async def _fetch_artwork(url):
     if not url:
         return None
+    if url in _ARTWORK_CACHE:
+        cached = _ARTWORK_CACHE[url]
+        return cached.copy() if cached is not None else None
     try:
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=5)) as session:
+        async with aiohttp.ClientSession(timeout=_ARTWORK_TIMEOUT) as session:
             async with session.get(url) as resp:
                 if resp.status != 200:
+                    _cache_artwork(url, None)
                     return None
                 data = await resp.read()
-                return Image.open(BytesIO(data)).convert("RGB")
+        image = Image.open(BytesIO(data)).convert("RGB")
+        _cache_artwork(url, image)
+        return image.copy()
     except Exception as e:
         print(f"Failed to fetch artwork: {e}")
+        _cache_artwork(url, None)
         return None
 
 def _truncate_text(draw, text, font, max_width):
@@ -346,11 +364,13 @@ def schedule_now_playing_updates(player: LuffyPlayer):
     task.add_done_callback(_done)
 
 async def disable_now_playing(guild_id):
-    """Cancels the live updater and disables controls on the current now-playing card."""
+    """Cancels the live updater and disables controls on the current now-playing card.
+    Keeps the view tracked so the next track's card deletes this one instead of leaving it behind."""
     cancel_now_playing_updates(guild_id)
-    view = now_playing_views.pop(guild_id, None)
-    if not view:
+    view = now_playing_views.get(guild_id)
+    if not view or getattr(view, "_now_playing_disabled", False):
         return
+    view._now_playing_disabled = True
     for child in getattr(view, "controls", []):
         child.disabled = True
     if getattr(view, "message", None):
@@ -372,6 +392,17 @@ async def send_now_playing(player: LuffyPlayer, track):
     channel = player.home
     if not channel:
         return
+
+    # Normalise event-decoded copies of the current track to the original Playable (keeps requester extras).
+    current = getattr(player, "current", None)
+    if current is not None and current is not track:
+        try:
+            same = bool(getattr(current, "encoded", None)) and current.encoded == getattr(track, "encoded", None)
+        except Exception:
+            same = False
+        if not same:
+            return  # a newer track replaced this one before we started rendering
+        track = current
 
     card_buffer = await generate_now_playing_card(track, player.position, track_requester(track), player)
     card_bytes = card_buffer.getvalue()
