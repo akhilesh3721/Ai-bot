@@ -1,5 +1,10 @@
 # Changes
 
+## AI provider
+- Switched AI chat and vision from OpenRouter to the free NVIDIA NIM OpenAI-compatible API (`https://integrate.api.nvidia.com/v1`, `NVIDIA_API_KEY`).
+- Default chain: `qwen/qwen4-35b-a3b` -> `nvidia/nemotron-3.5-super-vl-120b-a12b` -> `z-ai/glm-5.3-flash` -> `moonshotai/kimi-k3.1-pro`.
+- Model-specific reasoning controls keep short Discord replies from spending the token budget on hidden thinking.
+
 ## Lyrics
 - `,lyrics` (`,ly`, `/lyrics`) is now registered in `app.py` FEATURES (it was never loaded before).
 - Rebuilt as Components V2 cards (LuffyPanel) instead of old-style views; Full Lyrics opens a private pager.

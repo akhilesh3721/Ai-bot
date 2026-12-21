@@ -33,7 +33,7 @@ Open **Startup** in the server sidebar:
 | Variable | Required | Notes |
 |---|---|---|
 | `DISCORD_TOKEN` | ✅ | Bot token from the Discord Developer Portal |
-| `OPENROUTER_API_KEY` | ✅ | LLM API key |
+| `NVIDIA_API_KEY` | ✅ | Free NVIDIA NIM API key (`build.nvidia.com/settings`) |
 | `KLIPY_API_KEY` | optional | GIF reactions |
 | `SUPABASE_URL`, `SUPABASE_KEY` | optional | Persistence |
 | `TAVILY_API_KEY` | optional | Web search |

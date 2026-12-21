@@ -2,16 +2,26 @@ import asyncio
 import threading
 from openai import OpenAI
 
-from .config import CHAT_MODELS, OPENROUTER_API_KEY
+from .config import CHAT_MODELS, NVIDIA_API_KEY
 from .storage import bot_stats, save_stats
 
+NVIDIA_BASE_URL = "https://integrate.api.nvidia.com/v1"
 
 client = OpenAI(
-    api_key=OPENROUTER_API_KEY,
-    base_url="https://openrouter.ai/api/v1",
+    api_key=NVIDIA_API_KEY,
+    base_url=NVIDIA_BASE_URL,
     timeout=30.0,
     max_retries=1,
 )
+
+# These NVIDIA NIM models reason by default, which can consume the small Discord
+# reply budget and return empty content. Keep reasoning off/minimal per model
+# using only fields documented by that model's NVIDIA endpoint.
+_MODEL_OPTIONS = {
+    "qwen/qwen4-35b-a3b": {"chat_template_kwargs": {"enable_thinking": False}},
+    "nvidia/nemotron-3.5-super-vl-120b-a12b": {"reasoning_effort": "none"},
+    "moonshotai/kimi-k3.1-pro": {"reasoning_effort": "low"},
+}
 _stats_lock = threading.RLock()
 
 
@@ -20,9 +30,16 @@ def complete(model, messages, max_tokens, temperature=0.6, stat="messages"):
 
     Blocking on purpose: call it through `asyncio.to_thread` (or use `chat_async`)
     so it never freezes the Discord event loop."""
-    resp = client.chat.completions.create(
-        model=model, messages=messages, temperature=temperature, max_tokens=max_tokens
-    )
+    kwargs = {
+        "model": model,
+        "messages": messages,
+        "temperature": temperature,
+        "max_tokens": max_tokens,
+    }
+    extra_body = _MODEL_OPTIONS.get(model)
+    if extra_body:
+        kwargs["extra_body"] = {k: dict(v) if isinstance(v, dict) else v for k, v in extra_body.items()}
+    resp = client.chat.completions.create(**kwargs)
     usage = getattr(resp, "usage", None)
     with _stats_lock:
         if usage:

@@ -29,7 +29,7 @@ _load_env()
 
 # --- CONFIG ---
 DISCORD_TOKEN = os.getenv("DISCORD_TOKEN")
-OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY")
+NVIDIA_API_KEY = os.getenv("NVIDIA_API_KEY")
 KLIPY_API_KEY = os.getenv("KLIPY_API_KEY")  # optional - situational gifs disabled without it
 # Get a free key at https://partner.klipy.com (Tenor's API was shut down June 30, 2026)
 
@@ -37,7 +37,7 @@ missing_required_config = [
     name
     for name, value in (
         ("DISCORD_TOKEN", DISCORD_TOKEN),
-        ("OPENROUTER_API_KEY", OPENROUTER_API_KEY),
+        ("NVIDIA_API_KEY", NVIDIA_API_KEY),
     )
     if not value
 ]
@@ -105,21 +105,23 @@ SIMPLE_PROMPT_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
+# Free NVIDIA NIM API models (base URL: https://integrate.api.nvidia.com/v1).
 # Primary model tried first, then fallbacks in order if one errors out.
 # Override the chain without touching code: CHAT_MODELS="model/a,model/b"
 _DEFAULT_CHAT_MODELS = [
-    "google/gemini-3.8-flash",
-    "google/gemini-3-flash-preview",
-    "deepseek/deepseek-v4-flash",
-    "deepseek/deepseek-chat",
+    "qwen/qwen4-35b-a3b",                         # fast 35B-A3B multimodal model
+    "nvidia/nemotron-3.5-super-vl-120b-a12b",     # stronger vision/reasoning fallback
+    "z-ai/glm-5.3-flash",                         # multimodal fallback
+    "moonshotai/kimi-k3.1-pro",                   # heavy vision fallback
 ]
 CHAT_MODELS = [m.strip() for m in os.getenv("CHAT_MODELS", "").split(",") if m.strip()] or _DEFAULT_CHAT_MODELS
 
-VISION_MODEL = (os.getenv("VISION_MODEL") or "google/gemini-3.8-flash").strip()
+VISION_MODEL = (os.getenv("VISION_MODEL") or "qwen/qwen4-35b-a3b").strip()
 VISION_MODELS = list(dict.fromkeys([
     VISION_MODEL,
-    "google/gemini-3.8-flash",
-    "google/gemini-3-flash-preview",
+    "qwen/qwen4-35b-a3b",
+    "nvidia/nemotron-3.5-super-vl-120b-a12b",
+    "moonshotai/kimi-k3.1-pro",
 ]))
 
 WEB_SEARCH_TRIGGERS = (

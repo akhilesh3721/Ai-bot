@@ -34,10 +34,13 @@ See [DEPLOY.md](DEPLOY.md) for step-by-step Wispbyte hosting instructions.
 
 ## AI behavior
 
-- Primary model is `google/gemini-3.8-flash` with automatic fallback to
-  `google/gemini-3-flash-preview`, `deepseek/deepseek-v4-flash`, and
-  `deepseek/deepseek-chat`. Override the chain via `CHAT_MODELS=model/a,model/b`
-  and the vision chain via `VISION_MODEL`.
+- Uses the free NVIDIA NIM OpenAI-compatible API (`https://integrate.api.nvidia.com/v1`,
+  key from `build.nvidia.com/settings`). Primary model is `qwen/qwen4-35b-a3b` with
+  automatic fallback to `nvidia/nemotron-3.5-super-vl-120b-a12b`,
+  `z-ai/glm-5.3-flash`, and `moonshotai/kimi-k3.1-pro`. Override the chain via
+  `CHAT_MODELS=model/a,model/b` and the vision chain via `VISION_MODEL`.
+- Reasoning is disabled or kept minimal per model so short Discord replies don't
+  spend their token budget on hidden reasoning.
 - Prompt includes IST date/time, richer remembered facts, recent channel history
   (user and bot messages), quoted reply context, and smarter Tavily web search
   with an answer summary.
