@@ -15,13 +15,11 @@ from .config import (
     SMART_MAX_TOKENS,
     SMART_MODELS,
     SMART_TIMEOUT_SECONDS,
-    VISION_MAX_TOKENS,
-    VISION_MODELS,
-    VISION_TIMEOUT_SECONDS,
 )
 from .core import bot
 from .llm import SMART_MODEL_OPTIONS, chat_async
 from .routing import is_heavy_prompt
+from .vision import describe_image, image_data_url, vision_error_reply
 from .music.card import disable_now_playing
 from .music.cmd_lyrics import stop_live
 from .music.cmd_queue import handle_song_request
@@ -163,29 +161,23 @@ async def on_message(message):
             )
         try:
             vision_messages = await asyncio.to_thread(build_messages, message, vision_text)
+            image_url = await image_data_url(image_attachment)
             vision_messages[-1] = {
                 "role": "user",
                 "content": [
                     {"type": "text", "text": vision_text},
-                    {"type": "image_url", "image_url": {"url": image_attachment.url}},
+                    {"type": "image_url", "image_url": {"url": image_url}},
                 ],
             }
             async with message.channel.typing():
-                result, _ = await chat_async(
-                    vision_messages,
-                    VISION_MAX_TOKENS,
-                    temperature=0.5,
-                    models=VISION_MODELS,
-                    stat="vision_uses",
-                    timeout=VISION_TIMEOUT_SECONDS,
-                )
+                result = await describe_image(vision_messages)
             reply_text = (filter_cursed_words(result) or "I couldn't describe that image.")[:2000]
             await message.reply(reply_text, mention_author=False)
             remember_bot_reply(message.channel.id, reply_text)
         except Exception as e:
-            print(f"Vision Error: {e}")
+            print(f"Vision Error: {e!r}")
             try:
-                await message.reply("❌ Couldn't analyze that image right now.", mention_author=False)
+                await message.reply(vision_error_reply(e), mention_author=False)
             except Exception:
                 pass
         return

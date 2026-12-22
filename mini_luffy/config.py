@@ -139,6 +139,10 @@ HEAVY_TASK_PATTERN = re.compile(
 # - Smart: Nemotron 3.5 Super VL at low effort (explicitly capped, unlike MiniMax
 #   whose endpoint defaults to max reasoning and can spend the whole token budget
 #   thinking before returning empty), Qwen fallback.
+# - Vision: Nemotron 3 Nano Omni (fast, omni-modal) with reasoning disabled,
+#   falling back to Nemotron 3.5 Super VL. Qwen is omitted from the default
+#   vision chain: it timed out on images and its image endpoint intermittently
+#   returns "content safety screening is temporarily unavailable".
 # - Deep: Kimi K3.1 Pro is strongest at research but slow, reserved for /ask-deep.
 # Legacy CHAT_MODELS override applies to both fast and smart unless the newer
 # FAST_MODELS / SMART_MODELS env vars are set.
@@ -166,11 +170,11 @@ SMART_MAX_TOKENS = 1000       # room for bounded low-effort reasoning + reply
 SMART_TIMEOUT_SECONDS = 25.0  # cap smart wait so fallback is reached quickly
 VISION_TIMEOUT_SECONDS = 15.0
 
-VISION_MODEL = (os.getenv("VISION_MODEL") or "nvidia/nemotron-3.5-super-vl-120b-a12b").strip()
+VISION_MODEL = (os.getenv("VISION_MODEL") or "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning").strip()
 VISION_MODELS = list(dict.fromkeys([
     VISION_MODEL,
+    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
     "nvidia/nemotron-3.5-super-vl-120b-a12b",
-    "qwen/qwen4-35b-a3b",
 ]))
 
 # Deep research is opt-in only: Kimi K3.1 Pro is strongest at web research but slow,

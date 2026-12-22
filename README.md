@@ -44,8 +44,10 @@ See [DEPLOY.md](DEPLOY.md) for step-by-step Wispbyte hosting instructions.
     prompts) -> smart chain `nvidia/nemotron-3.5-super-vl-120b-a12b` (same strong model
     with reasoning capped at `low`, 1,000-token budget, 25s timeout), fallback
     `qwen/qwen4-35b-a3b`.
-  - Images use the multimodal vision chain with Nemotron Super first (reasoning
-    disabled) and Qwen fallback, 15s timeout.
+  - Images use the multimodal vision chain with **Nemotron 3 Nano Omni** first (reasoning
+    disabled via `reasoning_budget: 0`), falling back to Nemotron Super, 15s timeout.
+    Qwen is omitted from the default vision chain: its hosted image endpoint was timing
+    out and intermittently returning "content safety screening is temporarily unavailable".
   Override with `FAST_MODELS=model/a,model/b`, `SMART_MODELS=model/a,model/b`, and
   `VISION_MODEL`; legacy `CHAT_MODELS` still overrides both chat chains.
 - `/ask-deep <question>` (or `,ask-deep <question>`) is the opt-in deep web-research
@@ -74,6 +76,8 @@ See [DEPLOY.md](DEPLOY.md) for step-by-step Wispbyte hosting instructions.
   search queries still use `TAVILY_API_KEY` when set.
 - Fast/vision requests time out after 15s, smart replies after 25s (deep research 60s)
   with no same-model SDK retry; a 429/timeout/error retries once on the fallback model.
+- Vision safety-screening 503s are retried once after a short delay, and images are
+  inlined as data URIs so NVIDIA doesn't need to fetch Discord's expiring CDN links.
 
 ## Music UI (Components V2)
 
