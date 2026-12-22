@@ -1,5 +1,6 @@
 import asyncio
 import threading
+import time
 from openai import OpenAI
 
 from .config import CHAT_MODELS, NVIDIA_API_KEY
@@ -73,6 +74,7 @@ def chat_with_fallback(messages, max_tokens, temperature=0.6, models=None, stat=
     chain = list(models or CHAT_MODELS)
     last_error = None
     for i, model in enumerate(chain):
+        started = time.monotonic()
         try:
             kwargs = {"stat": stat}
             if timeout is not None:
@@ -82,8 +84,10 @@ def chat_with_fallback(messages, max_tokens, temperature=0.6, models=None, stat=
                 raise ValueError("model returned an empty response")
         except Exception as e:
             last_error = e
-            print(f"Model {model} failed: {e}")
+            elapsed = time.monotonic() - started
+            print(f"Model {model} failed after {elapsed:.2f}s: {e}")
             continue
+        elapsed = time.monotonic() - started
         if i > 0:
             with _stats_lock:
                 bot_stats["fallback_uses"] = bot_stats.get("fallback_uses", 0) + 1
@@ -91,7 +95,9 @@ def chat_with_fallback(messages, max_tokens, temperature=0.6, models=None, stat=
                     save_stats()
                 except Exception as e:
                     print(f"Couldn't save bot stats: {e!r}")
-            print(f"⚠️ Fell back to model: {model}")
+            print(f"⚠️ Fell back to model: {model} (replied in {elapsed:.2f}s)")
+        else:
+            print(f"AI reply from {model} in {elapsed:.2f}s")
         return text, model
     raise last_error or RuntimeError("No AI models configured")
 

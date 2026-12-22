@@ -35,8 +35,9 @@ See [DEPLOY.md](DEPLOY.md) for step-by-step Wispbyte hosting instructions.
 ## AI behavior
 
 - Uses the free NVIDIA NIM OpenAI-compatible API (`https://integrate.api.nvidia.com/v1`,
-  key from `build.nvidia.com/settings`). Fast chat: primary `minimaxai/minimax-m3.1-flash`
-  with automatic fallback to `qwen/qwen4-35b-a3b`; vision uses the same multimodal chain.
+  key from `build.nvidia.com/settings`). Fast chat: primary `qwen/qwen4-35b-a3b`
+  (lightweight with thinking disabled) with automatic fallback to
+  `minimaxai/minimax-m3.1-flash`; vision uses MiniMax first with the same pair.
   Override with `CHAT_MODELS=model/a,model/b` and `VISION_MODEL`.
 - `/ask-deep <question>` (or `,ask-deep <question>`) is the opt-in deep web-research
   command. It uses `moonshotai/kimi-k3.1-pro` (slower, best research quality) with

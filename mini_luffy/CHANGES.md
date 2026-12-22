@@ -2,7 +2,8 @@
 
 ## AI provider
 - Switched AI chat and vision from OpenRouter to the free NVIDIA NIM OpenAI-compatible API (`https://integrate.api.nvidia.com/v1`, `NVIDIA_API_KEY`).
-- Default chain: `minimaxai/minimax-m3.1-flash` (primary) -> `qwen/qwen4-35b-a3b` (fallback). Vision uses the same multimodal pair.
+- Default chain: `qwen/qwen4-35b-a3b` (primary, fast with thinking disabled) -> `minimaxai/minimax-m3.1-flash` (fallback, multimodal/stronger but slower because its NIM endpoint reasons at max effort by default). Vision uses MiniMax first with the same pair.
+- Model calls log reply time in the console (and failures log time + reason) so slow responses are easy to spot.
 - Added `/ask-deep` (and `,ask-deep`) deep web-research command using `moonshotai/kimi-k3.1-pro` only there, with `qwen/qwen4-35b-a3b` fallback.
 - Split models across separate free-tier rate limits; disabled same-model SDK retries so 429/timeout retries once on the fallback.
 - Added per-user AI cooldowns (15s for deep research) with full owner bypass.

@@ -110,11 +110,14 @@ SIMPLE_PROMPT_PATTERN = re.compile(
 
 # Free NVIDIA NIM API models (base URL: https://integrate.api.nvidia.com/v1).
 # Each model has its own free-tier rate limit (~40 requests/minute), so fast chat
-# stays on MiniMax + Qwen while slow Kimi is reserved for /ask-deep research.
+# stays on Qwen + MiniMax while slow Kimi is reserved for /ask-deep research.
+# Qwen is the fast default for text chat (lightweight MoE with thinking disabled).
+# MiniMax M3.1 Flash is stronger/multimodal but its NIM endpoint reasons at max
+# effort by default, so it's kept as fallback + vision instead of slowing every reply.
 # Override any chain without touching code via the env vars shown.
 _DEFAULT_CHAT_MODELS = [
-    "minimaxai/minimax-m3.1-flash",  # primary: fast multimodal chat/coding
-    "qwen/qwen4-35b-a3b",            # fallback: small, quick, separate rate limit
+    "qwen/qwen4-35b-a3b",            # primary: small, quick, thinking disabled
+    "minimaxai/minimax-m3.1-flash",  # fallback: strong multimodal (may reason longer)
 ]
 CHAT_MODELS = [m.strip() for m in os.getenv("CHAT_MODELS", "").split(",") if m.strip()] or _DEFAULT_CHAT_MODELS
 
