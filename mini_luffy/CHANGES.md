@@ -2,7 +2,8 @@
 
 ## AI provider
 - Switched AI chat and vision from OpenRouter to the free NVIDIA NIM OpenAI-compatible API (`https://integrate.api.nvidia.com/v1`, `NVIDIA_API_KEY`).
-- Default routing: simple/short/casual messages use the fast chain `qwen/qwen4-35b-a3b` (thinking disabled) -> `minimaxai/minimax-m3.1-flash`; heavy questions (code/math/analysis/long/multi-line) automatically use the smart chain `minimaxai/minimax-m3.1-flash` (1,000-token budget, 60s timeout) -> `qwen/qwen4-35b-a3b`. Vision uses MiniMax first with the same multimodal pair. Override with `FAST_MODELS`, `SMART_MODELS`, `VISION_MODEL`; legacy `CHAT_MODELS` overrides both chat chains.
+- Default routing: simple/short/casual messages use the fast chain `qwen/qwen4-35b-a3b` (thinking disabled) -> `nvidia/nemotron-3.5-super-vl-120b-a12b`; heavy questions (code/math/analysis/long/multi-line) automatically use the smart chain `nvidia/nemotron-3.5-super-vl-120b-a12b` (reasoning capped at `low`, 1,000-token budget, 25s timeout) -> `qwen/qwen4-35b-a3b`. Vision uses Qwen first (thinking disabled) with Nemotron Super fallback (reasoning disabled for captions). Override with `FAST_MODELS`, `SMART_MODELS`, `VISION_MODEL`; legacy `CHAT_MODELS` overrides both chat chains.
+- Removed `minimaxai/minimax-m3.1-flash` from interactive default chains after its hosted endpoint (which defaults to max reasoning and rejects effort controls in the public schema) spent the reply budget thinking, causing long waits and empty/error replies; smart replies now use explicitly bounded low reasoning with a 25s timeout.
 - Model calls log reply time in the console (and failures log time + reason) so slow responses are easy to spot.
 - Added `/ask-deep` (and `,ask-deep`) deep web-research command using `moonshotai/kimi-k3.1-pro` only there, with `qwen/qwen4-35b-a3b` fallback.
 - Split models across separate free-tier rate limits; disabled same-model SDK retries so 429/timeout retries once on the fallback.

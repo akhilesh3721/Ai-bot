@@ -18,7 +18,7 @@ from .config import (
     VISION_MODELS,
 )
 from .core import bot
-from .llm import chat_async
+from .llm import VISION_FAST_MODEL_OPTIONS, chat_async
 from .routing import is_heavy_prompt
 from .music.card import disable_now_playing
 from .music.cmd_lyrics import stop_live
@@ -175,6 +175,7 @@ async def on_message(message):
                     temperature=0.5,
                     models=VISION_MODELS,
                     stat="vision_uses",
+                    extra_model_options=VISION_FAST_MODEL_OPTIONS,
                 )
             reply_text = (filter_cursed_words(result) or "I couldn't describe that image.")[:2000]
             await message.reply(reply_text, mention_author=False)
@@ -225,10 +226,12 @@ async def on_message(message):
                 models = SMART_MODELS
                 max_tokens = max(MODE_MAX_TOKENS.get(mode, REPLY_MAX_TOKENS), SMART_MAX_TOKENS)
                 timeout = SMART_TIMEOUT_SECONDS
+                print(f"AI route: smart ({len(prompt)} chars)")
             else:
                 models = FAST_MODELS
                 max_tokens = MODE_MAX_TOKENS.get(mode, REPLY_MAX_TOKENS)
                 timeout = None
+                print(f"AI route: fast ({len(prompt)} chars)")
             reply, _ = await chat_async(
                 messages,
                 max_tokens,
@@ -242,11 +245,14 @@ async def on_message(message):
         remember_bot_reply(message.channel.id, reply)
 
     except Exception as e:
-        print(str(e))
-        if "rate_limit" in str(e).lower():
+        print(f"Chat error: {e!r}")
+        error_text = str(e).lower()
+        if "429" in error_text or "rate limit" in error_text or "rate_limit" in error_text:
             await message.channel.send("⏳ API rate limit reached. Try again later.")
+        elif "timeout" in error_text or "timed out" in error_text:
+            await message.channel.send("⌛ The AI took too long to reply. Please try again.")
         else:
-            await message.channel.send("❌ Something went wrong")
+            await message.channel.send("❌ Something went wrong while replying. Please try again.")
 
 # =========================
 # START BOT

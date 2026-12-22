@@ -132,20 +132,21 @@ HEAVY_TASK_PATTERN = re.compile(
 # Free NVIDIA NIM API models (base URL: https://integrate.api.nvidia.com/v1).
 # Each model has its own free-tier rate limit (~40 requests/minute).
 # Simple/fast chat and heavy smart chat use different primaries so easy messages
-# stay quick while hard ones get the stronger model (and fall back across limits).
+# stay quick while hard ones get a stronger model (and fall back across limits).
 # - Fast: Qwen is a lightweight MoE with thinking disabled.
-# - Smart: MiniMax M3.1 Flash is stronger/multimodal, but its NIM endpoint reasons
-#   at max effort by default, so only heavy questions use it.
+# - Smart: Nemotron 3.5 Super VL uses low-effort reasoning (explicitly capped,
+#   unlike MiniMax M3.1 Flash whose NIM endpoint defaults to max reasoning and
+#   can spend the whole Discord token budget thinking before returning empty).
 # - Deep: Kimi K3.1 Pro is strongest at research but slow, reserved for /ask-deep.
 # Legacy CHAT_MODELS override applies to both fast and smart unless the newer
 # FAST_MODELS / SMART_MODELS env vars are set.
 _DEFAULT_FAST_MODELS = [
-    "qwen/qwen4-35b-a3b",            # primary: small, quick, thinking disabled
-    "minimaxai/minimax-m3.1-flash",  # fallback if Qwen is rate-limited/down
+    "qwen/qwen4-35b-a3b",                  # primary: small, quick, thinking disabled
+    "nvidia/nemotron-3.5-super-vl-120b-a12b",  # stronger fallback if Qwen is limited/down
 ]
 _DEFAULT_SMART_MODELS = [
-    "minimaxai/minimax-m3.1-flash",  # primary: stronger reasoning/coding/multimodal
-    "qwen/qwen4-35b-a3b",            # fast fallback if MiniMax 429s/times out
+    "nvidia/nemotron-3.5-super-vl-120b-a12b",  # primary: strong reasoning at low effort
+    "qwen/qwen4-35b-a3b",                      # fast fallback if Super 429s/times out
 ]
 
 
@@ -158,14 +159,14 @@ FAST_MODELS = _env_models("FAST_MODELS") or _LEGACY_CHAT_MODELS or _DEFAULT_FAST
 SMART_MODELS = _env_models("SMART_MODELS") or _LEGACY_CHAT_MODELS or _DEFAULT_SMART_MODELS
 CHAT_MODELS = FAST_MODELS  # backwards-compatible alias
 
-SMART_MAX_TOKENS = 1000       # room for the smart model's hidden reasoning + reply
-SMART_TIMEOUT_SECONDS = 60.0  # smart model may reason longer than fast chat
+SMART_MAX_TOKENS = 1000       # room for bounded low-effort reasoning + reply
+SMART_TIMEOUT_SECONDS = 25.0  # cap smart wait so fallback is reached quickly
 
-VISION_MODEL = (os.getenv("VISION_MODEL") or "minimaxai/minimax-m3.1-flash").strip()
+VISION_MODEL = (os.getenv("VISION_MODEL") or "qwen/qwen4-35b-a3b").strip()
 VISION_MODELS = list(dict.fromkeys([
     VISION_MODEL,
-    "minimaxai/minimax-m3.1-flash",
     "qwen/qwen4-35b-a3b",
+    "nvidia/nemotron-3.5-super-vl-120b-a12b",
 ]))
 
 # Deep research is opt-in only: Kimi K3.1 Pro is strongest at web research but slow,

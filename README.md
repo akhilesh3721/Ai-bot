@@ -38,11 +38,13 @@ See [DEPLOY.md](DEPLOY.md) for step-by-step Wispbyte hosting instructions.
   key from `build.nvidia.com/settings`). Automatic model routing, with no extra
   classifier call:
   - Simple/casual/short questions -> fast chain `qwen/qwen4-35b-a3b` (lightweight with
-    thinking disabled), fallback `minimaxai/minimax-m3.1-flash`.
+    thinking disabled), fallback `nvidia/nemotron-3.5-super-vl-120b-a12b`.
   - Heavy questions (coding, math, analysis, explanations, multi-step, long/multi-line
-    prompts) -> smart chain `minimaxai/minimax-m3.1-flash` (stronger reasoning, 1,000-token
-    budget, 60s timeout), fallback `qwen/qwen4-35b-a3b`.
-  - Images use the multimodal vision chain with MiniMax first.
+    prompts) -> smart chain `nvidia/nemotron-3.5-super-vl-120b-a12b` (strong reasoning
+    capped at low effort, 1,000-token budget, 25s timeout), fallback
+    `qwen/qwen4-35b-a3b`.
+  - Images use the multimodal vision chain with Qwen first (thinking disabled) and
+    Nemotron Super as fallback (reasoning disabled for captions).
   Override with `FAST_MODELS=model/a,model/b`, `SMART_MODELS=model/a,model/b`, and
   `VISION_MODEL`; legacy `CHAT_MODELS` still overrides both chat chains.
 - `/ask-deep <question>` (or `,ask-deep <question>`) is the opt-in deep web-research
@@ -69,8 +71,8 @@ See [DEPLOY.md](DEPLOY.md) for step-by-step Wispbyte hosting instructions.
   response cap, HTML script/style stripped). Localhost/private-network targets, credential URLs,
   unsupported binary content types, and unsafe redirects are blocked. Works without a Tavily key;
   search queries still use `TAVILY_API_KEY` when set.
-- Requests time out after 30s (deep research 60s) with no same-model SDK retry;
-  a 429/timeout/error retries once on the fallback model.
+- Fast/vision requests time out after 30s, smart replies after 25s (deep research 60s)
+  with no same-model SDK retry; a 429/timeout/error retries once on the fallback model.
 
 ## Music UI (Components V2)
 

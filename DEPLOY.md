@@ -37,7 +37,7 @@ Open **Startup** in the server sidebar:
 | `KLIPY_API_KEY` | optional | GIF reactions |
 | `SUPABASE_URL`, `SUPABASE_KEY` | optional | Persistence |
 | `TAVILY_API_KEY` | optional | Web search / deep research |
-| `FAST_MODELS`, `SMART_MODELS`, `CHAT_MODELS`, `VISION_MODEL`, `DEEP_MODELS` | optional | Override AI model chains (defaults: Qwen fast chat, MiniMax heavy chat, Kimi only for `/ask-deep`; legacy `CHAT_MODELS` overrides both chat chains) |
+| `FAST_MODELS`, `SMART_MODELS`, `CHAT_MODELS`, `VISION_MODEL`, `DEEP_MODELS` | optional | Override AI model chains (defaults: Qwen fast chat, Nemotron Super smart chat, Kimi only for `/ask-deep`; legacy `CHAT_MODELS` overrides both chat chains) |
 | `LAVALINK_HOST`, `LAVALINK_PORT`, `LAVALINK_PASSWORD`, `LAVALINK_SSL` | optional | Single Lavalink node |
 | `LAVALINK_NODES` | optional | Multiple nodes: `host:port:password:ssl,host2:port:password:ssl` |
 
