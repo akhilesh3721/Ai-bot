@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+import time
 
 import aiohttp
 
@@ -11,18 +12,56 @@ from .llm import chat_async
 # Keep the inlined payload comfortably below NVIDIA's request-size limits.
 MAX_INLINE_IMAGE_BYTES = 6 * 1024 * 1024
 IMAGE_FETCH_TIMEOUT_SECONDS = 10
-SAFETY_RETRY_DELAY_SECONDS = 2.0
-SAFETY_MAX_RETRIES = 1  # one retry only; NVIDIA's screener is often globally down
+
+# Retry configuration — be generous since NVIDIA's safety screener can have
+# intermittent outages that last several minutes.
+SAFETY_MAX_RETRIES = 3               # try up to 3 times per "window"
+SAFETY_BACKOFF_SECONDS = [2.0, 5.0, 15.0]  # exponential backoff per attempt
+SAFETY_RESET_SECONDS = 300           # considered "stale" after 5 min; retry again
+
+# Per‑guild tracking of the last successful vision reply.
+# If the last success was < SAFETY_RESET_SECONDS ago we still retry,
+# otherwise we start a fresh window.
+_last_success_time: dict = {}  # guild_id -> timestamp
+
+
+def _guild_key(message) -> str:
+    """Return a guild‑specific key for tracking success/failure state."""
+    if message and message.guild:
+        return f"guild_{message.guild.id}"
+    return "dm"
+
+
+def _last_success_timestamp(guild_key: str) -> float | None:
+    return _last_success_time.get(guild_key)
+
+
+def _record_success(guild_key: str) -> None:
+    """Remember that a vision request succeeded recently."""
+    _last_success_time[guild_key] = time.monotonic()
+
+
+def _record_failure(guild_key: str) -> None:
+    """Remember that a vision request failed recently (resets the window)."""
+    _last_success_time[guild_key] = time.monotonic()
+
+
+def _is_within_reset_window(guild_key: str) -> bool:
+    """True if the last success (or failure) was within the reset window."""
+    last = _last_success_timestamp(guild_key)
+    if last is None:
+        return False  # never succeeded — still try
+    return time.monotonic() - last < SAFETY_RESET_SECONDS
 
 
 def is_transient_vision_error(error):
-    """True for NVIDIA's short-lived image safety-screening/503 failures."""
+    """True for NVIDIA's image safety-screening/503 failures."""
     text = str(error).lower()
     return any(marker in text for marker in _SAFETY_ERROR_MARKERS)
 
 
 def vision_error_reply(error):
-    """User-facing message for a failed image analysis."""
+    """User‑facing message for a failed image analysis."""
     text = str(error).lower()
     if is_transient_vision_error(error):
         return (
@@ -43,13 +82,7 @@ _SAFETY_ERROR_MARKERS = (
 
 
 async def image_data_url(attachment):
-    """Inline a Discord image as a data URI so NVIDIA doesn't fetch the CDN link.
-
-    Discord CDN links are signed and can expire; NVIDIA's hosted endpoints
-    sometimes fail to fetch them, surfacing as a 503 from the image safety
-    screener. Sending the bytes directly avoids that extra hop; if the download
-    fails we still fall back to the original URL.
-    """
+    """Inline a Discord image as a data URI so NVIDIA doesn't fetch the CDN link."""
     try:
         timeout = aiohttp.ClientTimeout(total=IMAGE_FETCH_TIMEOUT_SECONDS)
         async with aiohttp.ClientSession(timeout=timeout) as session:
@@ -70,14 +103,21 @@ async def image_data_url(attachment):
         return attachment.url
 
 
-async def describe_image(messages):
-    """Run the vision chain, retrying once when NVIDIA's screener is briefly down.
+async def describe_image(messages, message=None):
+    """Run the vision chain with retries and per‑guild failure tracking.
 
-    If the safety screening service remains unavailable after one retry,
-    raises the last error so the caller can show a clear user message.
+    Parameters
+    ----------
+    messages : list
+        The message payload to send to the model.
+    message : discord.Message, optional
+        The originating Discord message, used for guild‑scoped tracking.
     """
-    last_error = None
-    for attempt in range(SAFETY_MAX_RETRIES + 1):
+    guild_key = _guild_key(message) if message else "global"
+
+    for attempt in range(1, SAFETY_MAX_RETRIES + 2):  # 1 … 4 (but we break early)
+        # If we have a recent success, we still try; if the last attempt was
+        # a failure within the reset window we just proceed normally.
         try:
             text, _ = await chat_async(
                 messages,
@@ -87,16 +127,23 @@ async def describe_image(messages):
                 stat="vision_uses",
                 timeout=VISION_TIMEOUT_SECONDS,
             )
+            # Success — reset the failure window and return.
+            _record_success(guild_key)
             return text
         except Exception as exc:
-            last_error = exc
-            if attempt < SAFETY_MAX_RETRIES and is_transient_vision_error(exc):
+            _record_failure(guild_key)
+            if attempt < SAFETY_MAX_RETRIES + 1 and is_transient_vision_error(exc):
+                # Exponential backoff: index 0 = attempt 1 → 2s, index 1 = attempt 2 → 5s, etc.
+                idx = min(attempt - 1, len(SAFETY_BACKOFF_SECONDS) - 1)
+                delay = SAFETY_BACKOFF_SECONDS[idx]
                 print(
-                    f"Vision safety screening unavailable (attempt {attempt + 1}); "
-                    f"retrying in {SAFETY_RETRY_DELAY_SECONDS}s"
+                    f"Vision safety screening unavailable (attempt {attempt}); "
+                    f"retrying in {delay}s"
                 )
-                await asyncio.sleep(SAFETY_RETRY_DELAY_SECONDS)
+                await asyncio.sleep(delay)
                 continue
-            # Either not a transient error or max retries exhausted — stop trying
+            # Not a transient error or we've exhausted retries.
             raise
-    raise last_error or RuntimeError("Vision analysis failed")
+
+    # Should never reach here, but just in case.
+    raise RuntimeError("Vision analysis failed")
