@@ -97,6 +97,6 @@ async def describe_image(messages):
                 )
                 await asyncio.sleep(SAFETY_RETRY_DELAY_SECONDS)
                 continue
-            # Either not a transient error or max retries exhausted
+            # Either not a transient error or max retries exhausted — stop trying
             raise
     raise last_error or RuntimeError("Vision analysis failed")

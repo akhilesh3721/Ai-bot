@@ -176,8 +176,10 @@ async def on_message(message):
             remember_bot_reply(message.channel.id, reply_text)
         except Exception as e:
             print(f"Vision Error: {e!r}")
+            # Always try to inform the user, even if reply fails silently.
+            user_msg = vision_error_reply(e)
             try:
-                await message.reply(vision_error_reply(e), mention_author=False)
+                await message.reply(user_msg, mention_author=False)
             except Exception:
                 pass
         return
