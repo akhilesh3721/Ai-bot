@@ -35,10 +35,16 @@ See [DEPLOY.md](DEPLOY.md) for step-by-step Wispbyte hosting instructions.
 ## AI behavior
 
 - Uses the free NVIDIA NIM OpenAI-compatible API (`https://integrate.api.nvidia.com/v1`,
-  key from `build.nvidia.com/settings`). Fast chat: primary `qwen/qwen4-35b-a3b`
-  (lightweight with thinking disabled) with automatic fallback to
-  `minimaxai/minimax-m3.1-flash`; vision uses MiniMax first with the same pair.
-  Override with `CHAT_MODELS=model/a,model/b` and `VISION_MODEL`.
+  key from `build.nvidia.com/settings`). Automatic model routing, with no extra
+  classifier call:
+  - Simple/casual/short questions -> fast chain `qwen/qwen4-35b-a3b` (lightweight with
+    thinking disabled), fallback `minimaxai/minimax-m3.1-flash`.
+  - Heavy questions (coding, math, analysis, explanations, multi-step, long/multi-line
+    prompts) -> smart chain `minimaxai/minimax-m3.1-flash` (stronger reasoning, 1,000-token
+    budget, 60s timeout), fallback `qwen/qwen4-35b-a3b`.
+  - Images use the multimodal vision chain with MiniMax first.
+  Override with `FAST_MODELS=model/a,model/b`, `SMART_MODELS=model/a,model/b`, and
+  `VISION_MODEL`; legacy `CHAT_MODELS` still overrides both chat chains.
 - `/ask-deep <question>` (or `,ask-deep <question>`) is the opt-in deep web-research
   command. It uses `moonshotai/kimi-k3.1-pro` (slower, best research quality) with
   `qwen/qwen4-35b-a3b` as fallback; override with `DEEP_MODELS=model/a,model/b`.

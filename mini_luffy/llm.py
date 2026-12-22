@@ -3,7 +3,7 @@ import threading
 import time
 from openai import OpenAI
 
-from .config import CHAT_MODELS, NVIDIA_API_KEY
+from .config import FAST_MODELS, NVIDIA_API_KEY
 from .storage import bot_stats, save_stats
 
 NVIDIA_BASE_URL = "https://integrate.api.nvidia.com/v1"
@@ -71,7 +71,7 @@ def chat_with_fallback(messages, max_tokens, temperature=0.6, models=None, stat=
 
     Default chains contain a primary + one fallback, so a failed primary is retried
     once on the fallback model. Returns (text, model_used)."""
-    chain = list(models or CHAT_MODELS)
+    chain = list(models or FAST_MODELS)
     last_error = None
     for i, model in enumerate(chain):
         started = time.monotonic()

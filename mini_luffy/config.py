@@ -108,18 +108,58 @@ SIMPLE_PROMPT_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
+# Heavy questions get the smarter (slower) chain; everything else uses fast chat.
+HEAVY_PROMPT_MIN_CHARS = 240
+HEAVY_TASK_PATTERN = re.compile(
+    r"```"
+    r"|\b(?:solve|prove|derive|calculate|compute|integral|derivative|equation|algebra|"
+    r"geometry|probability|statistics|theorem|matrix|algorithm|complexity|debug|traceback|"
+    r"stack trace|compile|refactor|implement|optimi[sz]e)\b"
+    r"|\b(?:code|coding|program|programming|script|function|class|bug|error|exception|"
+    r"python|javascript|typescript|java|c\+\+|rust|golang|html|css|sql|regex|bash|shell|"
+    r"database|json)\b"
+    r"|\b(?:explain|analy[sz]e|analysis|compare|comparison|contrast|evaluate|assess|"
+    r"critique|advantages|disadvantages|pros and cons|step[- ]by[- ]step|reasoning|"
+    r"logic puzzle|riddle|strategy|architecture|in detail|detailed|deep dive|thorough|"
+    r"essay|report|research)\b"
+    r"|\b(?:why|how does|how do|how to|what if|design|plan|summari[sz]e|translate)\b"
+    r"|\b(?:write|create|build|make)\b[^?\n]{0,60}\b(?:code|script|program|function|"
+    r"class|app|website|api|essay|report|plan|algorithm)\b"
+    r"|\b(?:think (?:hard|carefully|step)|hard question|tricky|complex|complicated)\b",
+    re.IGNORECASE,
+)
+
 # Free NVIDIA NIM API models (base URL: https://integrate.api.nvidia.com/v1).
-# Each model has its own free-tier rate limit (~40 requests/minute), so fast chat
-# stays on Qwen + MiniMax while slow Kimi is reserved for /ask-deep research.
-# Qwen is the fast default for text chat (lightweight MoE with thinking disabled).
-# MiniMax M3.1 Flash is stronger/multimodal but its NIM endpoint reasons at max
-# effort by default, so it's kept as fallback + vision instead of slowing every reply.
-# Override any chain without touching code via the env vars shown.
-_DEFAULT_CHAT_MODELS = [
+# Each model has its own free-tier rate limit (~40 requests/minute).
+# Simple/fast chat and heavy smart chat use different primaries so easy messages
+# stay quick while hard ones get the stronger model (and fall back across limits).
+# - Fast: Qwen is a lightweight MoE with thinking disabled.
+# - Smart: MiniMax M3.1 Flash is stronger/multimodal, but its NIM endpoint reasons
+#   at max effort by default, so only heavy questions use it.
+# - Deep: Kimi K3.1 Pro is strongest at research but slow, reserved for /ask-deep.
+# Legacy CHAT_MODELS override applies to both fast and smart unless the newer
+# FAST_MODELS / SMART_MODELS env vars are set.
+_DEFAULT_FAST_MODELS = [
     "qwen/qwen4-35b-a3b",            # primary: small, quick, thinking disabled
-    "minimaxai/minimax-m3.1-flash",  # fallback: strong multimodal (may reason longer)
+    "minimaxai/minimax-m3.1-flash",  # fallback if Qwen is rate-limited/down
 ]
-CHAT_MODELS = [m.strip() for m in os.getenv("CHAT_MODELS", "").split(",") if m.strip()] or _DEFAULT_CHAT_MODELS
+_DEFAULT_SMART_MODELS = [
+    "minimaxai/minimax-m3.1-flash",  # primary: stronger reasoning/coding/multimodal
+    "qwen/qwen4-35b-a3b",            # fast fallback if MiniMax 429s/times out
+]
+
+
+def _env_models(name):
+    return [m.strip() for m in os.getenv(name, "").split(",") if m.strip()]
+
+
+_LEGACY_CHAT_MODELS = _env_models("CHAT_MODELS")
+FAST_MODELS = _env_models("FAST_MODELS") or _LEGACY_CHAT_MODELS or _DEFAULT_FAST_MODELS
+SMART_MODELS = _env_models("SMART_MODELS") or _LEGACY_CHAT_MODELS or _DEFAULT_SMART_MODELS
+CHAT_MODELS = FAST_MODELS  # backwards-compatible alias
+
+SMART_MAX_TOKENS = 1000       # room for the smart model's hidden reasoning + reply
+SMART_TIMEOUT_SECONDS = 60.0  # smart model may reason longer than fast chat
 
 VISION_MODEL = (os.getenv("VISION_MODEL") or "minimaxai/minimax-m3.1-flash").strip()
 VISION_MODELS = list(dict.fromkeys([
@@ -134,7 +174,7 @@ _DEFAULT_DEEP_MODELS = [
     "moonshotai/kimi-k3.1-pro",      # deep research primary
     "qwen/qwen4-35b-a3b",            # fast fallback if Kimi 429s or times out
 ]
-DEEP_MODELS = [m.strip() for m in os.getenv("DEEP_MODELS", "").split(",") if m.strip()] or _DEFAULT_DEEP_MODELS
+DEEP_MODELS = _env_models("DEEP_MODELS") or _DEFAULT_DEEP_MODELS
 DEEP_MODEL = DEEP_MODELS[0]
 
 WEB_SEARCH_TRIGGERS = (

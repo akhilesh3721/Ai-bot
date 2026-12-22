@@ -6,7 +6,7 @@ import re
 import time
 
 from .aigate import ai_allowed
-from .config import CHAT_MODELS, KLIPY_API_KEY, OWNER_ID
+from .config import FAST_MODELS, KLIPY_API_KEY, OWNER_ID
 from .core import bot
 from .llm import complete
 from .store import load_json, save_json
@@ -22,7 +22,7 @@ for _t in TOGGLES.values():
     _loaded = load_json(_t["file"])
     _t["enabled"] = bool(_loaded.get("enabled", _t["default"])) if isinstance(_loaded, dict) else _t["default"]
 
-SMART_REACT_MODEL = CHAT_MODELS[0]      # cheapest/fastest model, no fallback chain - keep this light
+SMART_REACT_MODEL = FAST_MODELS[0]      # cheapest/fastest model, no fallback chain - keep this light
 SMART_REACT_CHANCE = 0.25               # only classify ~25% of messages the keyword table missed
 SMART_REACT_COOLDOWN_SECONDS = 12       # per channel, since each call is a real (small) LLM cost
 SMART_REACT_MAX_CHARS = 300

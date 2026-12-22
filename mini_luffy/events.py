@@ -4,9 +4,22 @@ from memory import bump_interaction, remember_fact, save_memory, set_nickname
 
 from .aigate import ai_allowed, locked_notice_due, locked_text
 from .ai import build_messages, clean_prompt, detect_language_style, filter_cursed_words, is_command_message, is_rate_limited, parse_remember_command, should_respond
-from .config import BLOCKED_MESSAGE, CHANNEL_HISTORY_MSG_CHAR_CAP, MODE_MAX_TOKENS, MODE_TEMPERATURE, REPLY_MAX_TOKENS, VISION_MAX_TOKENS, VISION_MODELS
+from .config import (
+    BLOCKED_MESSAGE,
+    CHANNEL_HISTORY_MSG_CHAR_CAP,
+    FAST_MODELS,
+    MODE_MAX_TOKENS,
+    MODE_TEMPERATURE,
+    REPLY_MAX_TOKENS,
+    SMART_MAX_TOKENS,
+    SMART_MODELS,
+    SMART_TIMEOUT_SECONDS,
+    VISION_MAX_TOKENS,
+    VISION_MODELS,
+)
 from .core import bot
 from .llm import chat_async
+from .routing import is_heavy_prompt
 from .music.card import disable_now_playing
 from .music.cmd_lyrics import stop_live
 from .music.cmd_queue import handle_song_request
@@ -207,10 +220,21 @@ async def on_message(message):
     try:
         async with message.channel.typing():
             mode = get_ai_mode(message)
+            heavy = is_heavy_prompt(prompt)
+            if heavy:
+                models = SMART_MODELS
+                max_tokens = max(MODE_MAX_TOKENS.get(mode, REPLY_MAX_TOKENS), SMART_MAX_TOKENS)
+                timeout = SMART_TIMEOUT_SECONDS
+            else:
+                models = FAST_MODELS
+                max_tokens = MODE_MAX_TOKENS.get(mode, REPLY_MAX_TOKENS)
+                timeout = None
             reply, _ = await chat_async(
                 messages,
-                MODE_MAX_TOKENS.get(mode, REPLY_MAX_TOKENS),
+                max_tokens,
                 MODE_TEMPERATURE.get(mode, 0.6),
+                models=models,
+                timeout=timeout,
             )
             reply = reply or "I couldn't think of a response."
             reply = filter_cursed_words(reply)
