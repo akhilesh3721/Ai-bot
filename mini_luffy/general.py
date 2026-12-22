@@ -15,7 +15,21 @@ from .usage import command_usage_error
 # --- BASIC COMMANDS ---
 @bot.command()
 async def ping(ctx):
-    await ctx.send("🏓 Pong!")
+    # Gateway latency (discord websocket heartbeat, in ms)
+    gateway_latency = round(bot.latency * 1000)
+    embed = discord.Embed(title="🏓 Pong!")
+    embed.add_field(name="Gateway Latency", value=f"{gateway_latency} ms", inline=True)
+    # Display a friendly interpretation
+    if gateway_latency < 50:
+        interpretation = "🟢 Excellent connection"
+    elif gateway_latency < 100:
+        interpretation = "🟡 Good connection"
+    elif gateway_latency < 200:
+        interpretation = "🟠 Fair connection"
+    else:
+        interpretation = "🔴 High latency"
+    embed.set_footer(text=interpretation)
+    await ctx.send(embed=embed)
 
 @bot.hybrid_command(name="setprefix")
 @commands.guild_only()
