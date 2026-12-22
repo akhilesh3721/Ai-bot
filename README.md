@@ -37,14 +37,15 @@ See [DEPLOY.md](DEPLOY.md) for step-by-step Wispbyte hosting instructions.
 - Uses the free NVIDIA NIM OpenAI-compatible API (`https://integrate.api.nvidia.com/v1`,
   key from `build.nvidia.com/settings`). Automatic model routing, with no extra
   classifier call:
-  - Simple/casual/short questions -> fast chain `qwen/qwen4-35b-a3b` (lightweight with
-    thinking disabled), fallback `nvidia/nemotron-3.5-super-vl-120b-a12b`.
+  - Simple/casual/short questions -> fast chain `nvidia/nemotron-3.5-super-vl-120b-a12b`
+    with reasoning disabled (fast, reliable), fallback `qwen/qwen4-35b-a3b` (thinking
+    disabled) with a 15s timeout so a stuck model doesn't stall replies.
   - Heavy questions (coding, math, analysis, explanations, multi-step, long/multi-line
-    prompts) -> smart chain `nvidia/nemotron-3.5-super-vl-120b-a12b` (strong reasoning
-    capped at low effort, 1,000-token budget, 25s timeout), fallback
+    prompts) -> smart chain `nvidia/nemotron-3.5-super-vl-120b-a12b` (same strong model
+    with reasoning capped at `low`, 1,000-token budget, 25s timeout), fallback
     `qwen/qwen4-35b-a3b`.
-  - Images use the multimodal vision chain with Qwen first (thinking disabled) and
-    Nemotron Super as fallback (reasoning disabled for captions).
+  - Images use the multimodal vision chain with Nemotron Super first (reasoning
+    disabled) and Qwen fallback, 15s timeout.
   Override with `FAST_MODELS=model/a,model/b`, `SMART_MODELS=model/a,model/b`, and
   `VISION_MODEL`; legacy `CHAT_MODELS` still overrides both chat chains.
 - `/ask-deep <question>` (or `,ask-deep <question>`) is the opt-in deep web-research
@@ -71,7 +72,7 @@ See [DEPLOY.md](DEPLOY.md) for step-by-step Wispbyte hosting instructions.
   response cap, HTML script/style stripped). Localhost/private-network targets, credential URLs,
   unsupported binary content types, and unsafe redirects are blocked. Works without a Tavily key;
   search queries still use `TAVILY_API_KEY` when set.
-- Fast/vision requests time out after 30s, smart replies after 25s (deep research 60s)
+- Fast/vision requests time out after 15s, smart replies after 25s (deep research 60s)
   with no same-model SDK retry; a 429/timeout/error retries once on the fallback model.
 
 ## Music UI (Components V2)

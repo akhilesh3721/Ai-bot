@@ -8,6 +8,7 @@ from .config import (
     BLOCKED_MESSAGE,
     CHANNEL_HISTORY_MSG_CHAR_CAP,
     FAST_MODELS,
+    FAST_TIMEOUT_SECONDS,
     MODE_MAX_TOKENS,
     MODE_TEMPERATURE,
     REPLY_MAX_TOKENS,
@@ -16,9 +17,10 @@ from .config import (
     SMART_TIMEOUT_SECONDS,
     VISION_MAX_TOKENS,
     VISION_MODELS,
+    VISION_TIMEOUT_SECONDS,
 )
 from .core import bot
-from .llm import VISION_FAST_MODEL_OPTIONS, chat_async
+from .llm import SMART_MODEL_OPTIONS, chat_async
 from .routing import is_heavy_prompt
 from .music.card import disable_now_playing
 from .music.cmd_lyrics import stop_live
@@ -175,7 +177,7 @@ async def on_message(message):
                     temperature=0.5,
                     models=VISION_MODELS,
                     stat="vision_uses",
-                    extra_model_options=VISION_FAST_MODEL_OPTIONS,
+                    timeout=VISION_TIMEOUT_SECONDS,
                 )
             reply_text = (filter_cursed_words(result) or "I couldn't describe that image.")[:2000]
             await message.reply(reply_text, mention_author=False)
@@ -230,7 +232,7 @@ async def on_message(message):
             else:
                 models = FAST_MODELS
                 max_tokens = MODE_MAX_TOKENS.get(mode, REPLY_MAX_TOKENS)
-                timeout = None
+                timeout = FAST_TIMEOUT_SECONDS
                 print(f"AI route: fast ({len(prompt)} chars)")
             reply, _ = await chat_async(
                 messages,
@@ -238,6 +240,7 @@ async def on_message(message):
                 MODE_TEMPERATURE.get(mode, 0.6),
                 models=models,
                 timeout=timeout,
+                extra_model_options=SMART_MODEL_OPTIONS if heavy else None,
             )
             reply = reply or "I couldn't think of a response."
             reply = filter_cursed_words(reply)
