@@ -37,14 +37,14 @@ See [DEPLOY.md](DEPLOY.md) for step-by-step Wispbyte hosting instructions.
 - Uses the free NVIDIA NIM OpenAI-compatible API (`https://integrate.api.nvidia.com/v1`,
   key from `build.nvidia.com/settings`). Automatic model routing, with no extra
   classifier call:
-  - Simple/casual/short questions -> fast chain `qwen/qwen4-35b-a3b` (fast 35B
-    MoE with 3B active, thinking disabled, strong multilingual including
-    Manglish), fallback `nvidia/nemotron-3.5-super-vl-120b-a12b` (reasoning
-    disabled) with a 15s timeout so a stuck model doesn't stall replies.
+  - Simple/casual/short questions -> fast chain
+    `nvidia/nemotron-3.5-super-vl-120b-a12b` (reliable, reasoning disabled),
+    fallback `google/gemma-3-12b-it` (fast multilingual, 140+ languages, no
+    thinking mode), with a 15s timeout so a stuck model doesn't stall replies.
   - Heavy questions (coding, math, analysis, explanations, multi-step, long/multi-line
     prompts) -> smart chain `nvidia/nemotron-3.5-super-vl-120b-a12b` (strong model
     with reasoning disabled and a larger 2,000-token answer budget, 25s timeout),
-    fallback `qwen/qwen4-35b-a3b`.
+    fallback `nvidia/nemotron-3.5-lightning-30b-a3b` (thinking disabled).
   - Replies are friendly and human-like, and mirror whatever language or mix the
     user writes in (English, Malayalam, Manglish, Hindi/Hinglish, Tamil, Arabic,
     etc.), defaulting to English only when the language is unclear.
@@ -63,7 +63,8 @@ See [DEPLOY.md](DEPLOY.md) for step-by-step Wispbyte hosting instructions.
   `VISION_MODEL`; legacy `CHAT_MODELS` still overrides both chat chains.
 - `/ask-deep <question>` (or `,ask-deep <question>`) is the opt-in deep web-research
   command. It uses `moonshotai/kimi-k3.1-pro` (slower, best research quality) with
-  `qwen/qwen4-35b-a3b` as fallback; override with `DEEP_MODELS=model/a,model/b`.
+  `nvidia/nemotron-3.5-lightning-30b-a3b` as fallback; override with
+  `DEEP_MODELS=model/a,model/b`.
   Kimi is never used in the default chat chain.
 - Each model has its own free-tier rate limit (~40 requests/minute), so normal chat,
   deep research, and fallbacks don't all compete for one model's quota.

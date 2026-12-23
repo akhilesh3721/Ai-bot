@@ -131,17 +131,19 @@ HEAVY_TASK_PATTERN = re.compile(
 
 # Free NVIDIA NIM API models (base URL: https://integrate.api.nvidia.com/v1).
 # Each model has its own free-tier rate limit (~40 requests/minute).
-# Simple/fast chat uses Qwen4-35B-A3B first: a fast 35B MoE (3B active)
-# multimodal model with strong multilingual/Manglish ability and thinking
-# disabled, falling back to Nemotron Super if Qwen stalls or is rate-limited.
-# Heavy smart chat still uses Nemotron 3.5 Super VL with reasoning disabled and
-# a larger token budget, falling back to Qwen for longer code/step-by-step
-# answers.
-# - Fast: Qwen4-35B-A3B with thinking disabled (fast, natural multilingual chat)
-#   -> Nemotron 3.5 Super VL with reasoning disabled (reliable fallback).
+# Simple/fast chat uses Nemotron 3.5 Super VL first again: it is reliable on
+# NVIDIA NIM with reasoning disabled and keeps the friendly multilingual prompt.
+# Qwen4-35B-A3B was removed from the default chains because its hosted endpoint
+# repeatedly failed/timed out in production. Gemma 3 12B (multilingual, 140+
+# languages, no thinking mode) is the fast fallback for natural language chat,
+# and Nemotron Lightning (thinking disabled) is the fallback for smart/deep.
+# Heavy smart chat uses Nemotron 3.5 Super VL with reasoning disabled and a
+# larger token budget.
+# - Fast: Nemotron 3.5 Super VL with reasoning disabled -> Gemma 3 12B IT.
 # - Smart: Nemotron 3.5 Super VL with reasoning disabled and a larger reply
-#   budget -> Qwen4-35B-A3B. Low-effort reasoning on Super spent >1,000 tokens
-#   thinking and returned empty (finish_reason='length'), so reasoning stays off.
+#   budget -> Nemotron 3.5 Lightning (thinking disabled). Low-effort reasoning
+#   on Super spent >1,000 tokens thinking and returned empty
+#   (finish_reason='length'), so reasoning stays off.
 # - Vision: Nemotron 3 Nano Omni (fast, omni-modal) with reasoning disabled,
 #   falling back to Nemotron 3.5 Super VL. Qwen is omitted from the default
 #   vision chain: it timed out on images and its image endpoint intermittently
@@ -150,12 +152,12 @@ HEAVY_TASK_PATTERN = re.compile(
 # Legacy CHAT_MODELS override applies to both fast and smart unless the newer
 # FAST_MODELS / SMART_MODELS env vars are set.
 _DEFAULT_FAST_MODELS = [
-    "qwen/qwen4-35b-a3b",                        # primary: fast multilingual MoE with thinking off
-    "nvidia/nemotron-3.5-super-vl-120b-a12b",    # reliable fallback if Qwen stalls/429s
+    "nvidia/nemotron-3.5-super-vl-120b-a12b",  # primary: reliable + reasoning off
+    "google/gemma-3-12b-it",                   # fast multilingual fallback (140+ languages)
 ]
 _DEFAULT_SMART_MODELS = [
     "nvidia/nemotron-3.5-super-vl-120b-a12b",  # primary: strong model, larger budget
-    "qwen/qwen4-35b-a3b",                       # fast fallback if Super 429s/times out
+    "nvidia/nemotron-3.5-lightning-30b-a3b",   # fast fallback with thinking disabled
 ]
 
 
@@ -218,7 +220,7 @@ VISION_FALLBACK_TIMEOUT_SECONDS = float(os.getenv("VISION_FALLBACK_TIMEOUT_SECON
 # so it must never be part of the default chat chain.
 _DEFAULT_DEEP_MODELS = [
     "moonshotai/kimi-k3.1-pro",      # deep research primary
-    "qwen/qwen4-35b-a3b",            # fast fallback if Kimi 429s or times out
+    "nvidia/nemotron-3.5-lightning-30b-a3b",  # fast fallback if Kimi 429s or times out
 ]
 DEEP_MODELS = _env_models("DEEP_MODELS") or _DEFAULT_DEEP_MODELS
 DEEP_MODEL = DEEP_MODELS[0]

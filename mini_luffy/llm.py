@@ -20,9 +20,11 @@ client = OpenAI(
 # Some NVIDIA NIM models reason by default, which can consume the small Discord
 # reply budget and return empty content. Keep reasoning off/minimal per model
 # using only fields documented by that model's NVIDIA endpoint.
-# - Qwen: thinking off (primary fast multilingual chat + fallback for smart).
+# - Qwen: kept for env overrides only; its hosted endpoint was unreliable in
+#   production, so it is not in any default chain.
+# - Nemotron Lightning: thinking off via chat_template_kwargs.
 # - Nemotron Nano Omni: reasoning budget 0 for fast image captioning/vision.
-# - Nemotron Super VL: reasoning off for smart chat, fast fallback, and vision.
+# - Nemotron Super VL: reasoning off for fast chat, smart chat, and vision.
 #   Low-effort reasoning on this endpoint spent the whole 1,000-token budget
 #   thinking and returned empty content (finish_reason='length'), so smart calls
 #   keep reasoning off and get a larger answer budget instead.
@@ -31,6 +33,7 @@ client = OpenAI(
 #   public request schema, which can leave no tokens for the actual answer.
 _MODEL_OPTIONS = {
     "qwen/qwen4-35b-a3b": {"chat_template_kwargs": {"enable_thinking": False}},
+    "nvidia/nemotron-3.5-lightning-30b-a3b": {"chat_template_kwargs": {"enable_thinking": False}},
     "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning": {"reasoning_budget": 0},
     "nvidia/nemotron-3.5-super-vl-120b-a12b": {"reasoning_effort": "none"},
     "moonshotai/kimi-k3.1-pro": {"reasoning_effort": "low"},

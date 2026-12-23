@@ -37,7 +37,7 @@ Open **Startup** in the server sidebar:
 | `KLIPY_API_KEY` | optional | GIF reactions |
 | `SUPABASE_URL`, `SUPABASE_KEY` | optional | Persistence |
 | `TAVILY_API_KEY` | optional | Web search / deep research |
-| `FAST_MODELS`, `SMART_MODELS`, `CHAT_MODELS`, `VISION_MODEL`, `DEEP_MODELS` | optional | Override AI model chains (defaults: Qwen4 fast chat, Nemotron Super smart chat, Nemotron Nano Omni for vision; Kimi only for `/ask-deep`; legacy `CHAT_MODELS` overrides both chat chains) |
+| `FAST_MODELS`, `SMART_MODELS`, `CHAT_MODELS`, `VISION_MODEL`, `DEEP_MODELS` | optional | Override AI model chains (defaults: Nemotron Super fast/smart chat with Gemma 3 12B fast fallback and Nemotron Lightning smart fallback, Nemotron Nano Omni for vision; Kimi only for `/ask-deep`; legacy `CHAT_MODELS` overrides both chat chains) |
 | `GEMINI_API_KEY` or `VISION_FALLBACK_API_KEY`, `VISION_FALLBACK_BASE_URL`, `VISION_FALLBACK_MODELS` | optional | Secondary vision provider used when NVIDIA's image safety screening returns 503. `GEMINI_API_KEY` auto-configures Gemini (`gemini-2.5-flash`); any OpenAI-compatible provider can be set with the three `VISION_FALLBACK_*` variables |
 | `LAVALINK_HOST`, `LAVALINK_PORT`, `LAVALINK_PASSWORD`, `LAVALINK_SSL` | optional | Single Lavalink node |
 | `LAVALINK_NODES` | optional | Multiple nodes: `host:port:password:ssl,host2:port:password:ssl` |
