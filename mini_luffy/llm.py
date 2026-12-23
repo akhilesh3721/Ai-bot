@@ -53,6 +53,7 @@ def complete(
     stat="messages",
     timeout=None,
     extra_options=None,
+    api_client=None,
 ):
     """One blocking chat call that also records token usage. Returns the reply text.
 
@@ -71,7 +72,8 @@ def complete(
         kwargs["extra_body"] = extra_body
     if timeout is not None:
         kwargs["timeout"] = timeout
-    resp = client.chat.completions.create(**kwargs)
+    active_client = api_client or client
+    resp = active_client.chat.completions.create(**kwargs)
     usage = getattr(resp, "usage", None)
     with _stats_lock:
         if usage:
@@ -101,6 +103,7 @@ def chat_with_fallback(
     stat="messages",
     timeout=None,
     extra_model_options=None,
+    api_client=None,
 ):
     """Try each model in order; a 429/timeout/error/empty reply moves to the next model.
 
@@ -116,6 +119,8 @@ def chat_with_fallback(
                 kwargs["timeout"] = timeout
             if extra_model_options and model in extra_model_options:
                 kwargs["extra_options"] = extra_model_options[model]
+            if api_client is not None:
+                kwargs["api_client"] = api_client
             text = complete(model, messages, max_tokens, temperature, **kwargs)
             if not text.strip():
                 raise ValueError("model returned an empty response")
@@ -147,6 +152,7 @@ async def chat_async(
     stat="messages",
     timeout=None,
     extra_model_options=None,
+    api_client=None,
 ):
     return await asyncio.to_thread(
         chat_with_fallback,
@@ -157,4 +163,5 @@ async def chat_async(
         stat,
         timeout,
         extra_model_options,
+        api_client,
     )

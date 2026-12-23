@@ -48,6 +48,13 @@ See [DEPLOY.md](DEPLOY.md) for step-by-step Wispbyte hosting instructions.
     disabled via `reasoning_budget: 0`), falling back to Nemotron Super, 15s timeout.
     Qwen is omitted from the default vision chain: its hosted image endpoint was timing
     out and intermittently returning "content safety screening is temporarily unavailable".
+    NVIDIA's hosted image safety screening has also had multi-day global 503 outages across
+    all of its vision models. When that happens the bot retries twice (2s/5s) and, if
+    configured, automatically falls back to a secondary OpenAI-compatible vision provider.
+    Set `GEMINI_API_KEY` for a free Gemini fallback (defaults to `gemini-2.5-flash`), or set
+    `VISION_FALLBACK_API_KEY`, `VISION_FALLBACK_BASE_URL`, and `VISION_FALLBACK_MODELS`
+    for any other provider (e.g. Groq with `GROQ_API_KEY` and
+    `VISION_FALLBACK_MODELS=meta-llama/llama-4-scout-17b-16e-instruct`).
   Override with `FAST_MODELS=model/a,model/b`, `SMART_MODELS=model/a,model/b`, and
   `VISION_MODEL`; legacy `CHAT_MODELS` still overrides both chat chains.
 - `/ask-deep <question>` (or `,ask-deep <question>`) is the opt-in deep web-research

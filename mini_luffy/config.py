@@ -177,6 +177,40 @@ VISION_MODELS = list(dict.fromkeys([
     "nvidia/nemotron-3.5-super-vl-120b-a12b",
 ]))
 
+# Optional secondary OpenAI-compatible vision provider used only when NVIDIA's
+# hosted image safety screening is down (HTTP 503 "content safety screening is
+# temporarily unavailable"). NVIDIA's screening service has had multi-day
+# outages affecting every hosted vision model, so a second provider is the only
+# way to keep image replies working during those outages.
+# Easiest setup: set GEMINI_API_KEY (free key from Google AI Studio) and the bot
+# defaults to Gemini's OpenAI-compatible endpoint + gemini-2.5-flash.
+# For any other provider set all three:
+#   VISION_FALLBACK_API_KEY, VISION_FALLBACK_BASE_URL, VISION_FALLBACK_MODELS
+# Groq example:
+#   GROQ_API_KEY=...
+#   VISION_FALLBACK_MODELS=meta-llama/llama-4-scout-17b-16e-instruct
+VISION_FALLBACK_API_KEY = (
+    os.getenv("VISION_FALLBACK_API_KEY")
+    or os.getenv("GEMINI_API_KEY")
+    or os.getenv("GROQ_API_KEY")
+    or ""
+).strip()
+_vision_fallback_base = os.getenv("VISION_FALLBACK_BASE_URL", "").strip()
+if not _vision_fallback_base:
+    if os.getenv("GEMINI_API_KEY"):
+        _vision_fallback_base = "https://generativelanguage.googleapis.com/v1beta/openai/"
+    elif os.getenv("GROQ_API_KEY"):
+        _vision_fallback_base = "https://api.groq.com/openai/v1"
+VISION_FALLBACK_BASE_URL = _vision_fallback_base
+_vision_fallback_models = _env_models("VISION_FALLBACK_MODELS")
+if not _vision_fallback_models:
+    if _vision_fallback_base.startswith("https://generativelanguage.googleapis.com"):
+        _vision_fallback_models = ["gemini-2.5-flash"]
+    elif _vision_fallback_base.startswith("https://api.groq.com"):
+        _vision_fallback_models = ["meta-llama/llama-4-scout-17b-16e-instruct"]
+VISION_FALLBACK_MODELS = _vision_fallback_models
+VISION_FALLBACK_TIMEOUT_SECONDS = float(os.getenv("VISION_FALLBACK_TIMEOUT_SECONDS", "25"))
+
 # Deep research is opt-in only: Kimi K3.1 Pro is strongest at web research but slow,
 # so it must never be part of the default chat chain.
 _DEFAULT_DEEP_MODELS = [

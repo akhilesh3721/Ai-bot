@@ -5,18 +5,28 @@ import base64
 import time
 
 import aiohttp
+from openai import OpenAI
 
-from .config import VISION_MAX_TOKENS, VISION_MODELS, VISION_TIMEOUT_SECONDS
+from .config import (
+    VISION_FALLBACK_API_KEY,
+    VISION_FALLBACK_BASE_URL,
+    VISION_FALLBACK_MODELS,
+    VISION_FALLBACK_TIMEOUT_SECONDS,
+    VISION_MAX_TOKENS,
+    VISION_MODELS,
+    VISION_TIMEOUT_SECONDS,
+)
 from .llm import chat_async
 
 # Keep the inlined payload comfortably below NVIDIA's request-size limits.
 MAX_INLINE_IMAGE_BYTES = 6 * 1024 * 1024
 IMAGE_FETCH_TIMEOUT_SECONDS = 10
 
-# Retry configuration — be generous since NVIDIA's safety screener can have
-# intermittent outages that last several minutes.
-SAFETY_MAX_RETRIES = 3               # try up to 3 times per "window"
-SAFETY_BACKOFF_SECONDS = [2.0, 5.0, 15.0]  # exponential backoff per attempt
+# Retry configuration for transient NVIDIA safety-screening 503s.
+# NVIDIA has also had multi-day global outages on image screening; when a
+# fallback provider is configured we try it immediately instead of waiting.
+SAFETY_MAX_RETRIES = 2               # two quick retries before giving up
+SAFETY_BACKOFF_SECONDS = [2.0, 5.0]  # backoff per attempt
 SAFETY_RESET_SECONDS = 300           # considered "stale" after 5 min; retry again
 
 # Per‑guild tracking of the last successful vision reply.
@@ -65,8 +75,8 @@ def vision_error_reply(error):
     text = str(error).lower()
     if is_transient_vision_error(error):
         return (
-            "🛡️ NVIDIA's image safety check is temporarily unavailable. "
-            "This usually resolves within a minute — please try again."
+            "🛡️ Image analysis is temporarily unavailable because NVIDIA's image "
+            "safety service is down (not your image). Please try again later."
         )
     if "timeout" in text or "timed out" in text:
         return "⌛ Image analysis took too long. Please try again."
@@ -103,8 +113,56 @@ async def image_data_url(attachment):
         return attachment.url
 
 
+_fallback_client = None
+
+
+def vision_fallback_configured() -> bool:
+    """True when a secondary vision provider is fully configured."""
+    return bool(
+        VISION_FALLBACK_API_KEY
+        and VISION_FALLBACK_BASE_URL
+        and VISION_FALLBACK_MODELS
+    )
+
+
+def _get_fallback_client():
+    global _fallback_client
+    if not vision_fallback_configured():
+        return None
+    if _fallback_client is None:
+        _fallback_client = OpenAI(
+            api_key=VISION_FALLBACK_API_KEY,
+            base_url=VISION_FALLBACK_BASE_URL,
+            timeout=VISION_FALLBACK_TIMEOUT_SECONDS,
+            max_retries=0,
+        )
+    return _fallback_client
+
+
+async def _try_vision_fallback(messages):
+    """Try the optional secondary provider; return text or None."""
+    client = _get_fallback_client()
+    if client is None:
+        return None
+    try:
+        text, model = await chat_async(
+            messages,
+            VISION_MAX_TOKENS,
+            temperature=0.5,
+            models=VISION_FALLBACK_MODELS,
+            stat="vision_uses",
+            timeout=VISION_FALLBACK_TIMEOUT_SECONDS,
+            api_client=client,
+        )
+        print(f"Vision fallback provider succeeded with {model}")
+        return text
+    except Exception as exc:
+        print(f"Vision fallback provider failed: {exc!r}")
+        return None
+
+
 async def describe_image(messages, message=None):
-    """Run the vision chain with retries and per‑guild failure tracking.
+    """Run the vision chain, retrying transient 503s and using a fallback provider.
 
     Parameters
     ----------
@@ -114,10 +172,9 @@ async def describe_image(messages, message=None):
         The originating Discord message, used for guild‑scoped tracking.
     """
     guild_key = _guild_key(message) if message else "global"
+    fallback_tried = False
 
-    for attempt in range(1, SAFETY_MAX_RETRIES + 2):  # 1 … 4 (but we break early)
-        # If we have a recent success, we still try; if the last attempt was
-        # a failure within the reset window we just proceed normally.
+    for attempt in range(1, SAFETY_MAX_RETRIES + 2):
         try:
             text, _ = await chat_async(
                 messages,
@@ -127,13 +184,24 @@ async def describe_image(messages, message=None):
                 stat="vision_uses",
                 timeout=VISION_TIMEOUT_SECONDS,
             )
-            # Success — reset the failure window and return.
             _record_success(guild_key)
             return text
         except Exception as exc:
             _record_failure(guild_key)
-            if attempt < SAFETY_MAX_RETRIES + 1 and is_transient_vision_error(exc):
-                # Exponential backoff: index 0 = attempt 1 → 2s, index 1 = attempt 2 → 5s, etc.
+            transient = is_transient_vision_error(exc)
+            if transient and not fallback_tried:
+                fallback_tried = True
+                if vision_fallback_configured():
+                    fallback_text = await _try_vision_fallback(messages)
+                    if fallback_text:
+                        _record_success(guild_key)
+                        return fallback_text
+                else:
+                    print(
+                        "NVIDIA vision safety screening is unavailable; configure "
+                        "GEMINI_API_KEY (or VISION_FALLBACK_*) to use another vision provider."
+                    )
+            if attempt < SAFETY_MAX_RETRIES + 1 and transient:
                 idx = min(attempt - 1, len(SAFETY_BACKOFF_SECONDS) - 1)
                 delay = SAFETY_BACKOFF_SECONDS[idx]
                 print(
@@ -142,8 +210,6 @@ async def describe_image(messages, message=None):
                 )
                 await asyncio.sleep(delay)
                 continue
-            # Not a transient error or we've exhausted retries.
             raise
 
-    # Should never reach here, but just in case.
     raise RuntimeError("Vision analysis failed")
