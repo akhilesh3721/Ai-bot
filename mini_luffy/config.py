@@ -132,13 +132,13 @@ HEAVY_TASK_PATTERN = re.compile(
 # Free NVIDIA NIM API models (base URL: https://integrate.api.nvidia.com/v1).
 # Each model has its own free-tier rate limit (~40 requests/minute).
 # Simple/fast chat and heavy smart chat use the same reliable primary with
-# different reasoning modes so easy messages stay quick while hard ones get
-# smarter reasoning (and both fall back to Qwen if rate-limited/down).
-# - Fast: Nemotron 3.5 Super VL with reasoning disabled (Qwen is the fallback;
-#   its free hosted endpoint has been timing out for ~30s on simple chats).
-# - Smart: Nemotron 3.5 Super VL at low effort (explicitly capped, unlike MiniMax
-#   whose endpoint defaults to max reasoning and can spend the whole token budget
-#   thinking before returning empty), Qwen fallback.
+# reasoning disabled (both fall back to Qwen if rate-limited/down). Heavy prompts
+# get a larger token budget for longer code/step-by-step answers.
+# - Fast: Nemotron 3.5 Super VL with reasoning disabled, short reply budget.
+# - Smart: same Nemotron 3.5 Super VL with reasoning disabled but a larger reply
+#   budget. Low-effort reasoning on this endpoint spent >1,000 tokens thinking
+#   and returned empty (finish_reason='length'), so reasoning stays off here too.
+#   (Qwen's free hosted endpoint has been timing out for ~30s on simple chats.)
 # - Vision: Nemotron 3 Nano Omni (fast, omni-modal) with reasoning disabled,
 #   falling back to Nemotron 3.5 Super VL. Qwen is omitted from the default
 #   vision chain: it timed out on images and its image endpoint intermittently
@@ -151,7 +151,7 @@ _DEFAULT_FAST_MODELS = [
     "qwen/qwen4-35b-a3b",                       # fallback with thinking disabled
 ]
 _DEFAULT_SMART_MODELS = [
-    "nvidia/nemotron-3.5-super-vl-120b-a12b",  # primary: strong reasoning at low effort
+    "nvidia/nemotron-3.5-super-vl-120b-a12b",  # primary: strong model, larger budget
     "qwen/qwen4-35b-a3b",                       # fast fallback if Super 429s/times out
 ]
 
@@ -166,7 +166,7 @@ SMART_MODELS = _env_models("SMART_MODELS") or _LEGACY_CHAT_MODELS or _DEFAULT_SM
 CHAT_MODELS = FAST_MODELS  # backwards-compatible alias
 
 FAST_TIMEOUT_SECONDS = 15.0   # cap fast wait so a stuck model falls back quickly
-SMART_MAX_TOKENS = 1000       # room for bounded low-effort reasoning + reply
+SMART_MAX_TOKENS = 2000       # larger reply budget for code/step-by-step answers
 SMART_TIMEOUT_SECONDS = 25.0  # cap smart wait so fallback is reached quickly
 VISION_TIMEOUT_SECONDS = 15.0
 

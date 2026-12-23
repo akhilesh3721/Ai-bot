@@ -22,8 +22,10 @@ client = OpenAI(
 # using only fields documented by that model's NVIDIA endpoint.
 # - Qwen: thinking off (fallback for fast/smart).
 # - Nemotron Nano Omni: reasoning budget 0 for fast image captioning/vision.
-# - Nemotron Super VL: reasoning off by default for fast chat/vision; smart calls
-#   override to low via SMART_MODEL_OPTIONS so hard questions get bounded reasoning.
+# - Nemotron Super VL: reasoning off for fast chat, smart chat, and vision.
+#   Low-effort reasoning on this endpoint spent the whole 1,000-token budget
+#   thinking and returned empty content (finish_reason='length'), so smart calls
+#   keep reasoning off and get a larger answer budget instead.
 # - MiniMax M3.1 Flash is intentionally not in the default chains: its hosted
 #   endpoint defaults to max reasoning and does not expose effort control in the
 #   public request schema, which can leave no tokens for the actual answer.
@@ -34,7 +36,7 @@ _MODEL_OPTIONS = {
     "moonshotai/kimi-k3.1-pro": {"reasoning_effort": "low"},
 }
 SMART_MODEL_OPTIONS = {
-    "nvidia/nemotron-3.5-super-vl-120b-a12b": {"reasoning_effort": "low"},
+    "nvidia/nemotron-3.5-super-vl-120b-a12b": {"reasoning_effort": "none"},
 }
 _stats_lock = threading.RLock()
 

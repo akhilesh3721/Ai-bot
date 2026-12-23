@@ -42,8 +42,8 @@ See [DEPLOY.md](DEPLOY.md) for step-by-step Wispbyte hosting instructions.
     disabled) with a 15s timeout so a stuck model doesn't stall replies.
   - Heavy questions (coding, math, analysis, explanations, multi-step, long/multi-line
     prompts) -> smart chain `nvidia/nemotron-3.5-super-vl-120b-a12b` (same strong model
-    with reasoning capped at `low`, 1,000-token budget, 25s timeout), fallback
-    `qwen/qwen4-35b-a3b`.
+    with reasoning disabled and a larger 2,000-token answer budget, 25s timeout),
+    fallback `qwen/qwen4-35b-a3b`.
   - Images use the multimodal vision chain with **Nemotron 3 Nano Omni** first (reasoning
     disabled via `reasoning_budget: 0`), falling back to Nemotron Super, 15s timeout.
     Qwen is omitted from the default vision chain: its hosted image endpoint was timing
