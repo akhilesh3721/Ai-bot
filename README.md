@@ -83,8 +83,12 @@ See [DEPLOY.md](DEPLOY.md) for step-by-step Wispbyte hosting instructions.
   search queries still use `TAVILY_API_KEY` when set.
 - Fast/vision requests time out after 15s, smart replies after 25s (deep research 60s)
   with no same-model SDK retry; a 429/timeout/error retries once on the fallback model.
-- Vision safety-screening 503s are retried once after a short delay, and images are
-  inlined as data URIs so NVIDIA doesn't need to fetch Discord's expiring CDN links.
+- Vision safety-screening 503s are retried twice (2s/5s) and then use the optional fallback
+  vision provider if configured; images are inlined as data URIs so NVIDIA doesn't need to
+  fetch Discord's expiring CDN links.
+- AI chat replies (regular chat, vision replies, `/ask-deep`, `/summarize`) are sent as
+  plain Discord text, not embed/Components V2 cards. Command and music panels keep their
+  Components V2 styling.
 
 ## Music UI (Components V2)
 

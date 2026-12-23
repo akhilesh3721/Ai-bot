@@ -14,6 +14,7 @@ from .config import (
 )
 from .core import bot
 from .llm import chat_async
+from .plain import plain_messages
 
 
 # --- REMINDERS ---
@@ -107,7 +108,8 @@ async def ask_deep(ctx, *, question: str):
             timeout=DEEP_TIMEOUT_SECONDS,
         )
         reply = filter_cursed_words(reply or "I couldn't find a good answer for that.")[:2000]
-        await ctx.send(reply)
+        with plain_messages():
+            await ctx.send(reply)
         try:
             from .events import remember_bot_reply
             remember_bot_reply(ctx.channel.id, reply)
@@ -116,7 +118,8 @@ async def ask_deep(ctx, *, question: str):
     except Exception as e:
         print(f"Ask-deep error: {e!r}")
         try:
-            await ctx.send("❌ Deep research failed right now. Try again in a bit.")
+            with plain_messages():
+                await ctx.send("❌ Deep research failed right now. Try again in a bit.")
         except Exception:
             pass
 
@@ -156,7 +159,9 @@ async def summarize(ctx, count: int = 20):
         async with ctx.channel.typing():
             summary, _ = await chat_async(prompt_messages, SUMMARY_MAX_TOKENS, temperature=0.3)
             summary = filter_cursed_words(summary) or "I couldn't generate a summary."
-        await ctx.send(f"📝 **Summary of last {len(messages)} messages:**\n{summary[:1900]}")
+        with plain_messages():
+            await ctx.send(f"📝 **Summary of last {len(messages)} messages:**\n{summary[:1900]}")
     except Exception as e:
         print(f"Summarize error: {e}")
-        await ctx.send("❌ Couldn't summarize right now.")
+        with plain_messages():
+            await ctx.send("❌ Couldn't summarize right now.")

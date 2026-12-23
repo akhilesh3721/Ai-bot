@@ -26,6 +26,7 @@ from .music.cmd_queue import handle_song_request
 from .music.node import connect_lavalink, restore_music_state
 from .music.player import cancel_idle_disconnect
 from .music.settings import songrequest_channels
+from .plain import plain_messages
 from .reactions import handle_situational_reactions
 from .slash import apply_slash_descriptions
 from .songgame import active_games, handle_song_guess
@@ -84,10 +85,11 @@ async def on_message(message):
     if message.author.id in blocked_users:
         if await should_respond(message):
             try:
-                await message.channel.send(
-                    f"{message.author.mention} {BLOCKED_MESSAGE}",
-                    allowed_mentions=discord.AllowedMentions.none(),
-                )
+                with plain_messages():
+                    await message.channel.send(
+                        f"{message.author.mention} {BLOCKED_MESSAGE}",
+                        allowed_mentions=discord.AllowedMentions.none(),
+                    )
             except Exception:
                 pass
         return
@@ -130,11 +132,13 @@ async def on_message(message):
 
     if not ai_allowed(message):
         if message.guild and locked_notice_due(message.guild.id):
-            await message.reply(locked_text(get_guild_prefix(message)), mention_author=False)
+            with plain_messages():
+                await message.reply(locked_text(get_guild_prefix(message)), mention_author=False)
         return
 
     if is_rate_limited(message.author.id):
-        await message.reply("⏳ Slow down a bit, give me a few seconds.", mention_author=False)
+        with plain_messages():
+            await message.reply("⏳ Slow down a bit, give me a few seconds.", mention_author=False)
         return
 
     prompt = clean_prompt(message)
@@ -172,20 +176,23 @@ async def on_message(message):
             async with message.channel.typing():
                 result = await describe_image(vision_messages)
             reply_text = (filter_cursed_words(result) or "I couldn't describe that image.")[:2000]
-            await message.reply(reply_text, mention_author=False)
+            with plain_messages():
+                await message.reply(reply_text, mention_author=False)
             remember_bot_reply(message.channel.id, reply_text)
         except Exception as e:
             print(f"Vision Error: {e!r}")
             # Always try to inform the user, even if reply fails silently.
             user_msg = vision_error_reply(e)
             try:
-                await message.reply(user_msg, mention_author=False)
+                with plain_messages():
+                    await message.reply(user_msg, mention_author=False)
             except Exception:
                 pass
         return
     if message.attachments and not message.content.strip():
         try:
-            await message.reply("❌ I can only analyze image attachments.", mention_author=False)
+            with plain_messages():
+                await message.reply("❌ I can only analyze image attachments.", mention_author=False)
         except Exception:
             pass
         return
@@ -202,7 +209,8 @@ async def on_message(message):
         else:
             await asyncio.to_thread(remember_fact, user_id, username, value)
             text = f"Noted - I'll remember that: *{value}*"
-        await message.reply(text, mention_author=False)
+        with plain_messages():
+            await message.reply(text, mention_author=False)
         remember_bot_reply(message.channel.id, text)
 
     await asyncio.to_thread(bump_interaction, user_id, username, detect_language_style(prompt))
@@ -238,18 +246,20 @@ async def on_message(message):
             )
             reply = reply or "I couldn't think of a response."
             reply = filter_cursed_words(reply)
-        await message.reply(reply[:2000], mention_author=False)
+        with plain_messages():
+            await message.reply(reply[:2000], mention_author=False)
         remember_bot_reply(message.channel.id, reply)
 
     except Exception as e:
         print(f"Chat error: {e!r}")
         error_text = str(e).lower()
-        if "429" in error_text or "rate limit" in error_text or "rate_limit" in error_text:
-            await message.channel.send("⏳ API rate limit reached. Try again later.")
-        elif "timeout" in error_text or "timed out" in error_text:
-            await message.channel.send("⌛ The AI took too long to reply. Please try again.")
-        else:
-            await message.channel.send("❌ Something went wrong while replying. Please try again.")
+        with plain_messages():
+            if "429" in error_text or "rate limit" in error_text or "rate_limit" in error_text:
+                await message.channel.send("⏳ API rate limit reached. Try again later.")
+            elif "timeout" in error_text or "timed out" in error_text:
+                await message.channel.send("⌛ The AI took too long to reply. Please try again.")
+            else:
+                await message.channel.send("❌ Something went wrong while replying. Please try again.")
 
 # =========================
 # START BOT

@@ -2,6 +2,7 @@ import discord
 from discord.ext import commands
 
 from .embeds import style_embeds, text_embed
+from .plain import is_plain_mode
 from .storage import get_prefix
 
 
@@ -10,6 +11,8 @@ intents.message_content = True
 
 class LuffyContext(commands.Context):
     async def send(self, content=None, *, embed=None, embeds=None, **kwargs):
+        if is_plain_mode():
+            return await super().send(content, **kwargs)
         if content and embed is None and not embeds:
             embed = text_embed(content)
             content = None

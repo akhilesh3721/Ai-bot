@@ -11,6 +11,7 @@
 - Added per-user AI cooldowns (15s for deep research) with full owner bypass.
 - Slash AI commands (`/ask-deep`, `/summarize`) defer interactions immediately to avoid Discord's 3-second timeout.
 - Model-specific reasoning controls keep short Discord replies from spending the token budget on hidden thinking where supported.
+- AI chat replies (regular chat, image/vision replies, `/ask-deep`, `/summarize`) are now sent as plain Discord text instead of Components V2/embed cards. Command and music cards keep the styled Components V2 look.
 
 ## Lyrics
 - `,lyrics` (`,ly`, `/lyrics`) is now registered in `app.py` FEATURES (it was never loaded before).
