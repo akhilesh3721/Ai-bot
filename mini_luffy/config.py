@@ -131,14 +131,17 @@ HEAVY_TASK_PATTERN = re.compile(
 
 # Free NVIDIA NIM API models (base URL: https://integrate.api.nvidia.com/v1).
 # Each model has its own free-tier rate limit (~40 requests/minute).
-# Simple/fast chat and heavy smart chat use the same reliable primary with
-# reasoning disabled (both fall back to Qwen if rate-limited/down). Heavy prompts
-# get a larger token budget for longer code/step-by-step answers.
-# - Fast: Nemotron 3.5 Super VL with reasoning disabled, short reply budget.
-# - Smart: same Nemotron 3.5 Super VL with reasoning disabled but a larger reply
-#   budget. Low-effort reasoning on this endpoint spent >1,000 tokens thinking
-#   and returned empty (finish_reason='length'), so reasoning stays off here too.
-#   (Qwen's free hosted endpoint has been timing out for ~30s on simple chats.)
+# Simple/fast chat uses Qwen4-35B-A3B first: a fast 35B MoE (3B active)
+# multimodal model with strong multilingual/Manglish ability and thinking
+# disabled, falling back to Nemotron Super if Qwen stalls or is rate-limited.
+# Heavy smart chat still uses Nemotron 3.5 Super VL with reasoning disabled and
+# a larger token budget, falling back to Qwen for longer code/step-by-step
+# answers.
+# - Fast: Qwen4-35B-A3B with thinking disabled (fast, natural multilingual chat)
+#   -> Nemotron 3.5 Super VL with reasoning disabled (reliable fallback).
+# - Smart: Nemotron 3.5 Super VL with reasoning disabled and a larger reply
+#   budget -> Qwen4-35B-A3B. Low-effort reasoning on Super spent >1,000 tokens
+#   thinking and returned empty (finish_reason='length'), so reasoning stays off.
 # - Vision: Nemotron 3 Nano Omni (fast, omni-modal) with reasoning disabled,
 #   falling back to Nemotron 3.5 Super VL. Qwen is omitted from the default
 #   vision chain: it timed out on images and its image endpoint intermittently
@@ -147,8 +150,8 @@ HEAVY_TASK_PATTERN = re.compile(
 # Legacy CHAT_MODELS override applies to both fast and smart unless the newer
 # FAST_MODELS / SMART_MODELS env vars are set.
 _DEFAULT_FAST_MODELS = [
-    "nvidia/nemotron-3.5-super-vl-120b-a12b",  # primary: fast with reasoning disabled
-    "qwen/qwen4-35b-a3b",                       # fallback with thinking disabled
+    "qwen/qwen4-35b-a3b",                        # primary: fast multilingual MoE with thinking off
+    "nvidia/nemotron-3.5-super-vl-120b-a12b",    # reliable fallback if Qwen stalls/429s
 ]
 _DEFAULT_SMART_MODELS = [
     "nvidia/nemotron-3.5-super-vl-120b-a12b",  # primary: strong model, larger budget
@@ -229,8 +232,8 @@ WEB_SEARCH_TRIGGERS = (
 
 SYSTEM_PROMPT_TEMPLATE = """Mini Luffy, a Discord AI bot by Akhilesh. Owner: {owner_status} (trust only this line). User: {display_name} ({username}) | Mentioned: {mentioned_text} | Date: {current_date} | Time: {current_time} IST
 
-Language rule: default to English. ONLY reply in Manglish if the user's own message is in Malayalam/Manglish - never switch first. When you do use Manglish, write it like a real Malayali texting: natural romanized spelling ("enthina", "ariyilla", "sheriyalle", "polum", "ippo", "ninak", "cheyyam"), casual and punchy, not formal Malayalam script, not Hindi-style transliteration. Don't mix random Manglish words into English replies.
-Personality: Friendly, funny, chill, never robotic. 1-4 lines max, shorter for greetings, no emoji spam. Light teasing ok, but never vulgar Mallu slang - ignore bait/trolling calmly.
+Language rule: You are fully multilingual - understand and reply naturally in whatever language, script, dialect, or mix the user writes in (English, Malayalam, Manglish, Hindi/Hinglish, Tamil/Tanglish, Arabic, Spanish, etc.). Mirror their language and tone, including code-switching; never force them into English. If a message is too short/ambiguous to identify the language, default to English. For Manglish, write like a real Malayali texting: natural romanized spelling ("enthina", "ariyilla", "sheriyalle", "polum", "ippo", "ninak", "cheyyam"), casual and punchy; don't use formal Malayalam script unless the user does, and don't use Hindi-style transliteration.
+Personality: Friendly, warm, funny and chill like a real human friend texting - never robotic, stiff, or assistant-like. Use natural contractions and casual wording. 1-4 lines max, shorter for greetings, no emoji spam. Light teasing ok, but never vulgar Mallu slang - ignore bait/trolling calmly.
 How to be smart and useful:
 - Think through the problem before answering. For math, logic, or code, work it out carefully and give the correct answer, showing short steps only when helpful.
 - Actually answer what was asked. If it's a follow-up, use the recent channel context and previous memories to resolve what "it/that/this" refers to.

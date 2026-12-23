@@ -37,13 +37,17 @@ See [DEPLOY.md](DEPLOY.md) for step-by-step Wispbyte hosting instructions.
 - Uses the free NVIDIA NIM OpenAI-compatible API (`https://integrate.api.nvidia.com/v1`,
   key from `build.nvidia.com/settings`). Automatic model routing, with no extra
   classifier call:
-  - Simple/casual/short questions -> fast chain `nvidia/nemotron-3.5-super-vl-120b-a12b`
-    with reasoning disabled (fast, reliable), fallback `qwen/qwen4-35b-a3b` (thinking
+  - Simple/casual/short questions -> fast chain `qwen/qwen4-35b-a3b` (fast 35B
+    MoE with 3B active, thinking disabled, strong multilingual including
+    Manglish), fallback `nvidia/nemotron-3.5-super-vl-120b-a12b` (reasoning
     disabled) with a 15s timeout so a stuck model doesn't stall replies.
   - Heavy questions (coding, math, analysis, explanations, multi-step, long/multi-line
-    prompts) -> smart chain `nvidia/nemotron-3.5-super-vl-120b-a12b` (same strong model
+    prompts) -> smart chain `nvidia/nemotron-3.5-super-vl-120b-a12b` (strong model
     with reasoning disabled and a larger 2,000-token answer budget, 25s timeout),
     fallback `qwen/qwen4-35b-a3b`.
+  - Replies are friendly and human-like, and mirror whatever language or mix the
+    user writes in (English, Malayalam, Manglish, Hindi/Hinglish, Tamil, Arabic,
+    etc.), defaulting to English only when the language is unclear.
   - Images use the multimodal vision chain with **Nemotron 3 Nano Omni** first (reasoning
     disabled via `reasoning_budget: 0`), falling back to Nemotron Super, 15s timeout.
     Qwen is omitted from the default vision chain: its hosted image endpoint was timing

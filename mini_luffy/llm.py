@@ -20,9 +20,9 @@ client = OpenAI(
 # Some NVIDIA NIM models reason by default, which can consume the small Discord
 # reply budget and return empty content. Keep reasoning off/minimal per model
 # using only fields documented by that model's NVIDIA endpoint.
-# - Qwen: thinking off (fallback for fast/smart).
+# - Qwen: thinking off (primary fast multilingual chat + fallback for smart).
 # - Nemotron Nano Omni: reasoning budget 0 for fast image captioning/vision.
-# - Nemotron Super VL: reasoning off for fast chat, smart chat, and vision.
+# - Nemotron Super VL: reasoning off for smart chat, fast fallback, and vision.
 #   Low-effort reasoning on this endpoint spent the whole 1,000-token budget
 #   thinking and returned empty content (finish_reason='length'), so smart calls
 #   keep reasoning off and get a larger answer budget instead.
