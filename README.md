@@ -37,10 +37,10 @@ See [DEPLOY.md](DEPLOY.md) for step-by-step Wispbyte hosting instructions.
 - Uses the free NVIDIA NIM OpenAI-compatible API (`https://integrate.api.nvidia.com/v1`,
   key from `build.nvidia.com/settings`). Automatic model routing, with no extra
   classifier call:
-  - Simple/casual/short questions -> fast chain
+  - Simple/casual/short questions -> fast chain `google/gemma-3-12b-it`
+    (fast chatty multilingual, 140+ languages, no thinking mode), fallback
     `nvidia/nemotron-3.5-super-vl-120b-a12b` (reliable, reasoning disabled),
-    fallback `google/gemma-3-12b-it` (fast multilingual, 140+ languages, no
-    thinking mode), with a 15s timeout so a stuck model doesn't stall replies.
+    with a 15s timeout so a stuck model doesn't stall replies.
   - Heavy questions (coding, math, analysis, explanations, multi-step, long/multi-line
     prompts) -> smart chain `nvidia/nemotron-3.5-super-vl-120b-a12b` (strong model
     with reasoning disabled and a larger 2,000-token answer budget, 25s timeout),

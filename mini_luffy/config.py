@@ -131,15 +131,14 @@ HEAVY_TASK_PATTERN = re.compile(
 
 # Free NVIDIA NIM API models (base URL: https://integrate.api.nvidia.com/v1).
 # Each model has its own free-tier rate limit (~40 requests/minute).
-# Simple/fast chat uses Nemotron 3.5 Super VL first again: it is reliable on
-# NVIDIA NIM with reasoning disabled and keeps the friendly multilingual prompt.
+# Simple/fast chat uses Gemma 3 12B IT first: friendly natural conversation,
+# 140+ languages (including Malayalam/Manglish), and no thinking overhead.
 # Qwen4-35B-A3B was removed from the default chains because its hosted endpoint
-# repeatedly failed/timed out in production. Gemma 3 12B (multilingual, 140+
-# languages, no thinking mode) is the fast fallback for natural language chat,
-# and Nemotron Lightning (thinking disabled) is the fallback for smart/deep.
+# repeatedly failed/timed out in production. Nemotron 3.5 Super VL with
+# reasoning disabled is the reliable fallback if Gemma stalls or is rate-limited.
 # Heavy smart chat uses Nemotron 3.5 Super VL with reasoning disabled and a
 # larger token budget.
-# - Fast: Nemotron 3.5 Super VL with reasoning disabled -> Gemma 3 12B IT.
+# - Fast: Gemma 3 12B IT -> Nemotron 3.5 Super VL (reasoning disabled).
 # - Smart: Nemotron 3.5 Super VL with reasoning disabled and a larger reply
 #   budget -> Nemotron 3.5 Lightning (thinking disabled). Low-effort reasoning
 #   on Super spent >1,000 tokens thinking and returned empty
@@ -152,8 +151,8 @@ HEAVY_TASK_PATTERN = re.compile(
 # Legacy CHAT_MODELS override applies to both fast and smart unless the newer
 # FAST_MODELS / SMART_MODELS env vars are set.
 _DEFAULT_FAST_MODELS = [
-    "nvidia/nemotron-3.5-super-vl-120b-a12b",  # primary: reliable + reasoning off
-    "google/gemma-3-12b-it",                   # fast multilingual fallback (140+ languages)
+    "google/gemma-3-12b-it",                   # primary: fast chatty multilingual (140+ languages)
+    "nvidia/nemotron-3.5-super-vl-120b-a12b",  # reliable fallback with reasoning off
 ]
 _DEFAULT_SMART_MODELS = [
     "nvidia/nemotron-3.5-super-vl-120b-a12b",  # primary: strong model, larger budget
