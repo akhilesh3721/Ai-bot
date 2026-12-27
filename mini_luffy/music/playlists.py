@@ -5,10 +5,12 @@ import wavelink
 from discord.ext import commands
 
 from ..core import bot
+from ..embeds import ACCENT_GOLD, ACCENT_MUSIC, safe_md_link
 from .cmd_play import ensure_voice
-from .player import apply_fairplay_order, search_track
+from .player import apply_fairplay_order, format_duration, search_track
 from .settings import fairplay_enabled, save_music_settings
 from ..store import load_json, save_json
+from ..v2 import LuffyPanel, panel_button
 
 
 # --- Personal playlists ---
@@ -17,6 +19,8 @@ PLAYLISTS_FILE = "playlists.json"
 MAX_PLAYLISTS = 5
 MAX_TRACKS_PER_PLAYLIST = 500
 MAX_PLAYLIST_NAME_LENGTH = 80
+PLAYLIST_PAGE_SIZE = 12
+
 
 def load_playlists():
     data = load_json(PLAYLISTS_FILE)
@@ -49,15 +53,19 @@ def load_playlists():
         clean[str(user_id)] = cleaned_user
     return clean
 
+
 def save_playlists():
     save_json(PLAYLISTS_FILE, playlists)
 
+
 playlists = load_playlists()  # user_id (str) -> {playlist_name: [{"title":, "uri":, "length":}]}
+
 
 def get_user_playlists(user_id):
     """Read-only view of a user's playlists (never creates an empty entry in the store)."""
     value = playlists.get(str(user_id))
     return value if isinstance(value, dict) else {}
+
 
 def _mutable_user_playlists(user_id):
     key = str(user_id)
@@ -67,6 +75,7 @@ def _mutable_user_playlists(user_id):
         playlists[key] = value
     return value
 
+
 def _clean_name(name):
     if not isinstance(name, str):
         return None
@@ -75,12 +84,229 @@ def _clean_name(name):
         return None
     return name
 
+
 def _name_error(name):
     if not isinstance(name, str) or not name.strip():
         return "❌ Playlist names can't be empty."
     if len(name.strip()) > MAX_PLAYLIST_NAME_LENGTH:
         return f"❌ Playlist names can be at most {MAX_PLAYLIST_NAME_LENGTH} characters."
     return None
+
+
+def _playlist_total_ms(tracks):
+    return sum(max(0, int(t.get("length") or 0)) for t in tracks if isinstance(t, dict))
+
+
+def _build_playlist_overview_embed(user, user_playlists):
+    total_songs = sum(len(t) for t in user_playlists.values())
+    total_ms = sum(_playlist_total_ms(t) for t in user_playlists.values())
+    lines = []
+    for pname, tracks in user_playlists.items():
+        dur = format_duration(_playlist_total_ms(tracks)) if tracks else "0:00"
+        icon = "❤️" if pname == "Favourite" else "📁"
+        lines.append(f"{icon} **{pname}** — `{len(tracks)}` track(s)  ·  `{dur}`")
+    embed = discord.Embed(
+        title=f"{user.display_name}'s Library",
+        description="\n".join(lines)[:3500],
+        color=ACCENT_GOLD,
+    )
+    embed.set_author(name=f"PERSONAL PLAYLISTS  •  {len(user_playlists)}/{MAX_PLAYLISTS}")
+    embed.set_footer(text=f"{total_songs} total song(s) • {format_duration(total_ms) if total_ms else '0:00'} • Pick one below")
+    avatar = getattr(user, "display_avatar", None)
+    if avatar:
+        embed.set_thumbnail(url=avatar.url)
+    return embed
+
+
+def _build_playlist_detail_embed(name, tracks, page=1, page_size=PLAYLIST_PAGE_SIZE):
+    total_pages = max(1, (len(tracks) + page_size - 1) // page_size)
+    page = max(1, min(page, total_pages))
+    start = (page - 1) * page_size
+    chunk = tracks[start : start + page_size]
+    icon = "❤️" if name == "Favourite" else "📁"
+    embed = discord.Embed(title=f"{icon} {name}"[:200], color=ACCENT_GOLD)
+    embed.set_author(name=f"PLAYLIST  •  PAGE {page}/{total_pages}  •  {len(tracks)} TRACK(S)")
+    if chunk:
+        lines = []
+        for i, t in enumerate(chunk, start=start + 1):
+            label = safe_md_link(t.get("title") or "Unknown", t.get("uri"), limit=64)
+            dur = format_duration(t.get("length") or 0) if t.get("length") else "—"
+            lines.append(f"`{i:02d}`  {label}  —  `{dur}`")
+        embed.description = "\n".join(lines)[:3500]
+    else:
+        embed.description = "This playlist is empty. Add songs with `,playlist add <name> <song>`."
+    total_ms = _playlist_total_ms(tracks)
+    embed.set_footer(text=f"Total duration: {format_duration(total_ms) if total_ms else '0:00'} • ,playlist play {name[:30]}")
+    return embed, page, total_pages
+
+
+class PlaylistPager(LuffyPanel):
+    """Paginated track viewer for a personal playlist with one-click Play button."""
+
+    def __init__(self, owner_id, name, tracks, page=1):
+        self.owner_id = owner_id
+        self.name = name
+        self.tracks = list(tracks)
+        embed, self.page, self.total_pages = _build_playlist_detail_embed(name, self.tracks, page)
+        super().__init__(timeout=180, embed=embed)
+        self._sync()
+
+    def _sync(self):
+        prev_btn = self.control_by_name("prev_btn")
+        next_btn = self.control_by_name("next_btn")
+        play_btn = self.control_by_name("play_btn")
+        if prev_btn is not None:
+            prev_btn.disabled = self.page <= 1
+        if next_btn is not None:
+            next_btn.disabled = self.page >= self.total_pages
+        if play_btn is not None:
+            play_btn.disabled = len(self.tracks) == 0
+
+    async def _goto(self, interaction, page):
+        embed, self.page, self.total_pages = _build_playlist_detail_embed(self.name, self.tracks, page)
+        self.set_embed(embed)
+        self._sync()
+        await interaction.response.edit_message(embed=embed, view=self)
+
+    @panel_button(label="Prev", emoji="⬅️", style=discord.ButtonStyle.secondary, row=0)
+    async def prev_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self._goto(interaction, max(1, self.page - 1))
+
+    @panel_button(label="Next", emoji="➡️", style=discord.ButtonStyle.secondary, row=0)
+    async def next_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self._goto(interaction, min(self.total_pages, self.page + 1))
+
+    @panel_button(label="Play All", emoji="▶️", style=discord.ButtonStyle.success, row=0)
+    async def play_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if interaction.user.id != self.owner_id:
+            await interaction.response.send_message("Only the playlist owner can trigger this button.", ephemeral=True)
+            return
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        await _queue_playlist_tracks(interaction, self.name, self.tracks, reply_ephemeral=True)
+
+
+class PlaylistBrowserView(LuffyPanel):
+    """Overview card with dropdown to inspect any personal playlist."""
+
+    def __init__(self, user, user_playlists):
+        embed = _build_playlist_overview_embed(user, user_playlists)
+        super().__init__(timeout=180, embed=embed)
+        self.user_id = user.id
+        self.user_playlists = user_playlists
+
+        options = [
+            discord.SelectOption(
+                label=pname[:100],
+                value=pname[:100],
+                description=f"{len(tracks)} song(s) • {format_duration(_playlist_total_ms(tracks)) if tracks else '0:00'}"[:100],
+                emoji="❤️" if pname == "Favourite" else "📁",
+            )
+            for pname, tracks in list(user_playlists.items())[:25]
+        ]
+
+        class _Select(discord.ui.Select):
+            def __init__(self, parent):
+                super().__init__(placeholder="Browse a playlist...", options=options, row=0)
+                self.parent = parent
+
+            async def callback(self, interaction: discord.Interaction):
+                if interaction.user.id != self.parent.user_id:
+                    await interaction.response.send_message("Run `,playlist` to view your own library.", ephemeral=True)
+                    return
+                chosen = self.values[0]
+                tracks = list(get_user_playlists(self.parent.user_id).get(chosen) or [])
+                pager = PlaylistPager(self.parent.user_id, chosen, tracks, page=1)
+                await interaction.response.send_message(view=pager, ephemeral=True)
+
+        self.add_item(_Select(self))
+
+
+async def _queue_playlist_tracks(ctx_or_inter, name, tracks, *, reply_ephemeral=False):
+    is_inter = isinstance(ctx_or_inter, discord.Interaction)
+    user = ctx_or_inter.user if is_inter else ctx_or_inter.author
+    guild = ctx_or_inter.guild
+
+    async def send_msg(content=None, *, embed=None):
+        if is_inter:
+            return await ctx_or_inter.followup.send(content=content, embed=embed, ephemeral=reply_ephemeral)
+        return await ctx_or_inter.send(content=content, embed=embed)
+
+    player = await ensure_voice(ctx_or_inter, notify=lambda text: send_msg(text))
+    if player is None:
+        return
+
+    semaphore = asyncio.Semaphore(5)
+
+    async def _load(track_entry):
+        uri = track_entry.get("uri") if isinstance(track_entry, dict) else None
+        if not isinstance(uri, str) or not uri.strip():
+            return None
+        async with semaphore:
+            try:
+                result = await asyncio.wait_for(wavelink.Playable.search(uri.strip()), timeout=15)
+            except Exception:
+                return None
+        if not result or isinstance(result, wavelink.Playlist):
+            return None
+        try:
+            track = result[0] if isinstance(result, (list, tuple)) else result
+        except Exception:
+            return None
+        if track is None or isinstance(track, wavelink.Playlist):
+            return None
+        track.extras = {"requester": user.display_name}
+        return track
+
+    results = await asyncio.gather(
+        *(_load(t) for t in tracks[:MAX_TRACKS_PER_PLAYLIST]),
+        return_exceptions=True,
+    )
+    loaded = [track for track in results if track is not None and not isinstance(track, BaseException)]
+
+    if not loaded:
+        await send_msg("❌ Couldn't load any songs from that playlist (links may have expired).")
+        return
+
+    added = 0
+    was_playing = False
+    saved_items, saved_mode = [], None
+    try:
+        async with player.queue_lock:
+            was_playing = bool(player.playing)
+            saved_items = list(player.queue)
+            saved_mode = player.queue.mode
+            added = await player.queue.put_wait(loaded)
+            if fairplay_enabled[guild.id]:
+                apply_fairplay_order(player)
+            if not player.playing:
+                first = player.queue.get()
+                await player.play(first)
+            save_music_settings()
+    except Exception as e:
+        if added:
+            try:
+                async with player.queue_lock:
+                    player.queue.clear()
+                    for queued in saved_items:
+                        player.queue.put(queued)
+                    player.queue.mode = saved_mode
+            except Exception:
+                pass
+        print(f"[Music] playlist_play() failed: {e!r}")
+        await send_msg(f"❌ Something went wrong queueing that playlist: {e}")
+        return
+
+    embed = discord.Embed(
+        title=f"📁 {name[:MAX_PLAYLIST_NAME_LENGTH]}",
+        description=f"Queued **{added}** song(s) into the playback deck!",
+        color=ACCENT_MUSIC,
+    )
+    embed.set_author(name="PLAYLIST QUEUED")
+    await send_msg(embed=embed)
+    if was_playing and player.current:
+        from .card import refresh_now_playing
+        await refresh_now_playing(player)
+
 
 @bot.group(name="playlist", invoke_without_command=True)
 async def playlist_group(ctx, *, name: str = None):
@@ -89,22 +315,17 @@ async def playlist_group(ctx, *, name: str = None):
         if not user_playlists:
             await ctx.send("❌ You don't have any playlists yet. Use `,playlist create <name>`.")
             return
-        embed = discord.Embed(title=f"📁 {ctx.author.display_name}'s Playlists", color=discord.Color.blurple())
-        for pname, tracks in user_playlists.items():
-            embed.add_field(name=pname[:256], value=f"{len(tracks)} song(s)", inline=True)
-        await ctx.send(embed=embed)
+        view = PlaylistBrowserView(ctx.author, user_playlists)
+        await ctx.send(view=view)
         return
     name = name.strip()
     tracks = user_playlists.get(name)
     if tracks is None:
         await ctx.send(f"❌ You don't have a playlist named **{name[:MAX_PLAYLIST_NAME_LENGTH]}**.")
         return
-    embed = discord.Embed(title=f"📁 {name}"[:200], color=discord.Color.blurple())
-    lines = [f"{i + 1}. {str(t.get('title') or 'Unknown')[:120]}" for i, t in enumerate(tracks[:20])]
-    embed.description = ("\n".join(lines) or "Empty.")[:4000]
-    if len(tracks) > 20:
-        embed.set_footer(text=f"+{len(tracks) - 20} more")
-    await ctx.send(embed=embed)
+    pager = PlaylistPager(ctx.author.id, name, tracks, page=1)
+    await ctx.send(view=pager)
+
 
 @playlist_group.command(name="create")
 async def playlist_create(ctx, *, name: str):
@@ -124,6 +345,7 @@ async def playlist_create(ctx, *, name: str):
     save_playlists()
     await ctx.send(f"✅ Created playlist **{name}**.")
 
+
 @playlist_group.command(name="delete")
 async def playlist_delete(ctx, *, name: str):
     name = (name or "").strip()
@@ -135,6 +357,7 @@ async def playlist_delete(ctx, *, name: str):
     user_playlists.pop(name, None)
     save_playlists()
     await ctx.send(f"🗑️ Deleted playlist **{name}**.")
+
 
 @playlist_group.command(name="rename")
 async def playlist_rename(ctx, old_name: str, *, new_name: str):
@@ -155,6 +378,7 @@ async def playlist_rename(ctx, old_name: str, *, new_name: str):
     user_playlists[new_name] = user_playlists.pop(old_name)
     save_playlists()
     await ctx.send(f"✅ Renamed **{old_name}** to **{new_name}**.")
+
 
 @playlist_group.command(name="add")
 async def playlist_add(ctx, name: str, *, query: str):
@@ -198,6 +422,7 @@ async def playlist_add(ctx, name: str, *, query: str):
     save_playlists()
     await ctx.send(f"➕ Added **{title[:200]}** to **{name}**.")
 
+
 @playlist_group.command(name="remove")
 async def playlist_remove(ctx, name: str, position: int):
     name = (name or "").strip()
@@ -214,6 +439,7 @@ async def playlist_remove(ctx, name: str, position: int):
     save_playlists()
     await ctx.send(f"🗑️ Removed **{removed['title']}** from **{name}**.")
 
+
 @playlist_group.command(name="play")
 @commands.guild_only()
 async def playlist_play(ctx, *, name: str):
@@ -223,67 +449,5 @@ async def playlist_play(ctx, *, name: str):
     if not tracks:
         await ctx.send(f"❌ You don't have a playlist named **{name[:MAX_PLAYLIST_NAME_LENGTH]}**, or it's empty.")
         return
-    player = await ensure_voice(ctx)
-    if player is None:
-        return
-
-    semaphore = asyncio.Semaphore(5)
-
-    async def _load(track_entry):
-        uri = track_entry.get("uri") if isinstance(track_entry, dict) else None
-        if not isinstance(uri, str) or not uri.strip():
-            return None
-        async with semaphore:
-            try:
-                result = await asyncio.wait_for(wavelink.Playable.search(uri.strip()), timeout=15)
-            except Exception:
-                return None
-        if not result or isinstance(result, wavelink.Playlist):
-            return None
-        try:
-            track = result[0] if isinstance(result, (list, tuple)) else result
-        except Exception:
-            return None
-        if track is None or isinstance(track, wavelink.Playlist):
-            return None
-        track.extras = {"requester": ctx.author.display_name}
-        return track
-
     async with ctx.typing():
-        results = await asyncio.gather(
-            *(_load(t) for t in tracks[:MAX_TRACKS_PER_PLAYLIST]),
-            return_exceptions=True,
-        )
-    loaded = [track for track in results if track is not None and not isinstance(track, BaseException)]
-
-    if not loaded:
-        await ctx.send("❌ Couldn't load any songs from that playlist (links may have expired).")
-        return
-
-    added = 0
-    try:
-        async with player.queue_lock:
-            saved_items = list(player.queue)
-            saved_mode = player.queue.mode
-            added = await player.queue.put_wait(loaded)
-            if fairplay_enabled[ctx.guild.id]:
-                apply_fairplay_order(player)
-            if not player.playing:
-                first = player.queue.get()
-                await player.play(first)
-            save_music_settings()
-    except Exception as e:
-        if added:
-            try:
-                async with player.queue_lock:
-                    player.queue.clear()
-                    for queued in saved_items:
-                        player.queue.put(queued)
-                    player.queue.mode = saved_mode
-            except Exception:
-                pass
-        print(f"[Music] playlist_play() failed: {e!r}")
-        await ctx.send(f"❌ Something went wrong queueing that playlist: {e}")
-        return
-
-    await ctx.send(f"➕ Queued **{added}** song(s) from **{name[:MAX_PLAYLIST_NAME_LENGTH]}**.")
+        await _queue_playlist_tracks(ctx, name, tracks)

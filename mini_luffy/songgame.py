@@ -155,11 +155,17 @@ async def guessthesong(ctx):
         "title": title, "artist": artist, "channel_id": ctx.channel.id, "winner": None, "event": event,
     }
 
+    import time as _time
+    ends_at = int(_time.time()) + GUESS_SNIPPET_SECONDS
     embed = discord.Embed(
         title="🎮 Guess the Song!",
-        description=f"Playing a {GUESS_SNIPPET_SECONDS}-second clip - type your guess in chat! First correct answer wins a point.",
+        description=(
+            f"Playing a **{GUESS_SNIPPET_SECONDS}s** mystery clip — type the song title in chat!\n"
+            f"Round ends <t:{ends_at}:R>."
+        ),
         color=discord.Color.gold(),
     )
+    embed.set_author(name="MUSIC MINIGAME")
     try:
         await ctx.send(embed=embed)
     except Exception:
@@ -203,6 +209,7 @@ async def guessthesong(ctx):
 @bot.command(aliases=["gtslb"])
 @commands.guild_only()
 async def guessthesongleaderboard(ctx):
+    from .embeds import meter_bar
     guild_scores = guess_scores.get(str(ctx.guild.id), {})
     if not isinstance(guild_scores, dict):
         guild_scores = {}
@@ -216,12 +223,22 @@ async def guessthesongleaderboard(ctx):
         ranked.append((uid, pts))
     ranked.sort(key=lambda kv: kv[1], reverse=True)
     if not ranked:
-        await ctx.send("❌ No one's scored yet - play a round with `,guessthesong`!")
+        await ctx.send("❌ No one's scored yet — play a round with `,guessthesong`!")
         return
+    top_pts = max(1, ranked[0][1])
+    medals = {0: "🥇", 1: "🥈", 2: "🥉"}
     lines = []
     for i, (user_id, points) in enumerate(ranked[:10]):
         member = ctx.guild.get_member(user_id)
         name = member.display_name if member else f"<@{user_id}>"
-        lines.append(f"{i + 1}. **{name}** - {points} point(s)")
-    embed = discord.Embed(title="🏆 Guess the Song Leaderboard", description="\n".join(lines), color=discord.Color.gold())
+        rank_badge = medals.get(i, f"`#{i + 1:02d}`")
+        bar = meter_bar(points, top_pts, width=7, filled="▰", empty="▱")
+        lines.append(f"{rank_badge}  **{name}**  —  `{bar}`  **{points}** pt{'s' if points != 1 else ''}")
+    embed = discord.Embed(
+        title="🏆 Guess the Song Leaderboard",
+        description="\n".join(lines),
+        color=discord.Color.gold(),
+    )
+    embed.set_author(name=f"TOP {min(10, len(ranked))} PLAYERS")
+    embed.set_footer(text=f"{len(ranked)} total player(s) ranked • Play with ,gts")
     await ctx.send(embed=embed)

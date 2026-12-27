@@ -3,8 +3,20 @@ import wavelink
 from discord.ext import commands
 
 from ..core import bot
+from ..embeds import ACCENT_INFO, ACCENT_MUSIC, ACCENT_WARN, safe_md_link
+from .card import clean_author, refresh_now_playing
 from .node import ensure_lavalink_connected
-from .player import LuffyPlayer, VOICE_STATUS_IDLE, apply_fairplay_order, format_duration, search_track, search_tracks, update_voice_status
+from .player import (
+    LuffyPlayer,
+    VOICE_STATUS_IDLE,
+    apply_fairplay_order,
+    format_duration,
+    queue_duration_ms,
+    search_track,
+    search_tracks,
+    source_label,
+    update_voice_status,
+)
 from .settings import autoplay_enabled, fairplay_enabled, persistent_247, save_music_settings
 from ..v2 import LuffyPanel
 
@@ -51,42 +63,106 @@ async def ensure_voice(ctx, *, notify=None) -> LuffyPlayer | None:
     player.home = getattr(ctx, "channel", None) or channel
     return player
 
+
+def _queued_track_embed(track, *, heading, position=None, eta_ms=None, requester=None):
+    is_stream = bool(getattr(track, "is_stream", False))
+    dur = "Live" if is_stream else format_duration(getattr(track, "length", 0) or 0)
+    author = clean_author(getattr(track, "author", None))
+    src = source_label(track)
+    embed = discord.Embed(
+        description=f"### {safe_md_link(getattr(track, 'title', 'Unknown'), getattr(track, 'uri', None), 80)}\n-# {author}  •  `{dur}`  •  {src}",
+        color=ACCENT_MUSIC,
+    )
+    embed.set_author(name=heading.upper())
+    if position is not None:
+        embed.add_field(name="Position", value=f"`#{position}`", inline=True)
+    if eta_ms is not None and eta_ms > 0:
+        embed.add_field(name="Plays in", value=f"`~{format_duration(eta_ms)}`", inline=True)
+    if requester:
+        embed.add_field(name="Requested by", value=str(requester)[:64], inline=True)
+    if getattr(track, "artwork", None):
+        embed.set_thumbnail(url=track.artwork)
+    return embed
+
+
+def _eta_for_new_track(player):
+    current = getattr(player, "current", None)
+    rem = 0
+    if current is not None and not getattr(current, "is_stream", False):
+        rem = max(0, int(getattr(current, "length", 0) or 0) - int(getattr(player, "position", 0) or 0))
+    return rem + queue_duration_ms(player)
+
+
 @bot.command(name="247", aliases=["24/7"])
 @commands.guild_only()
 async def stay247(ctx):
     persistent_247[ctx.guild.id] = not persistent_247[ctx.guild.id]
     save_music_settings()
-    state = "ON" if persistent_247[ctx.guild.id] else "OFF"
-    extra = " - I'll stay connected even with an empty queue." if persistent_247[ctx.guild.id] else ""
-    await ctx.send(f"📻 24/7 mode turned **{state}**.{extra}")
+    on = persistent_247[ctx.guild.id]
+    extra = " I'll stay connected even with an empty queue." if on else " Normal idle auto-leave resumed."
+    await ctx.send(f"📻 24/7 mode turned **{'ON' if on else 'OFF'}**.{extra}")
+    player: LuffyPlayer = ctx.voice_client
+    if player and player.current:
+        await refresh_now_playing(player)
 
-@bot.command(aliases=["s"])
-@commands.guild_only()
-async def search(ctx, *, query: str):
-    """Shows a dropdown of results; pick one or several to queue."""
-    async with ctx.typing():
-        entries = await search_tracks(query, limit=10)
 
+async def run_search_panel(target, query: str, *, ephemeral: bool = False):
+    """Shared interactive search card used by both `,search` and Studio Deck's Search Modal.
+    `target` may be a commands.Context or an already-deferred discord.Interaction."""
+    is_inter = isinstance(target, discord.Interaction)
+    user = target.user if is_inter else target.author
+
+    async def send_msg(content=None, *, embed=None, view=None):
+        if is_inter:
+            if target.response.is_done():
+                return await target.followup.send(content=content, embed=embed, view=view, ephemeral=ephemeral)
+            return await target.response.send_message(content=content, embed=embed, view=view, ephemeral=ephemeral)
+        return await target.send(content=content, embed=embed, view=view)
+
+    entries = await search_tracks(query, limit=10)
     if not entries:
-        await ctx.send(f"❌ No results for **{query[:60]}**. Try `,play` for links/playlists.")
+        await send_msg(f"❌ No results for **{query[:60]}**. Try `,play` for direct links or playlists.")
         return
 
-    options = [
-        discord.SelectOption(
-            label=t.title[:100],
-            value=str(i),
-            description=f"{(t.author or 'Unknown')[:60]} • {format_duration(t.length)}"[:100],
+    preview_lines = []
+    options = []
+    for i, t in enumerate(entries):
+        t_dur = "Live" if getattr(t, "is_stream", False) else format_duration(getattr(t, "length", 0) or 0)
+        t_art = clean_author(getattr(t, "author", None))
+        src = source_label(t)
+        src_tag = {"YouTube": "YT", "SoundCloud": "SC", "Spotify": "SP", "Live Stream": "LIVE"}.get(src, src[:3].upper())
+        preview_lines.append(
+            f"`{i + 1:02d}`  {safe_md_link(t.title, getattr(t, 'uri', None), 56)}  —  `{t_dur}`  ·  `{src_tag}`"
         )
-        for i, t in enumerate(entries)
-    ]
+        options.append(
+            discord.SelectOption(
+                label=f"{i + 1}. {t.title}"[:100],
+                value=str(i),
+                description=f"{t_art[:55]} • {t_dur} • {src}"[:100],
+            )
+        )
+
+    search_embed = discord.Embed(
+        title=f"🔎 Results for \"{query[:60]}\"",
+        description="\n".join(preview_lines)[:3500],
+        color=ACCENT_INFO,
+    )
+    search_embed.set_author(name=f"PICK 1–{min(5, len(options))} TRACKS")
+    search_embed.set_footer(text="Expires in 45 seconds • Multi-select supported")
 
     class SearchSelect(discord.ui.Select):
         def __init__(self, owner_view):
-            super().__init__(placeholder="Pick song(s) to queue...", options=options, min_values=1, max_values=min(5, len(options)))
+            super().__init__(
+                placeholder="Select track(s) to queue...",
+                options=options,
+                min_values=1,
+                max_values=min(5, len(options)),
+                row=0,
+            )
             self.owner_view = owner_view
 
         async def callback(self, interaction: discord.Interaction):
-            if interaction.user.id != ctx.author.id:
+            if interaction.user.id != user.id:
                 await interaction.response.send_message("This search isn't for you.", ephemeral=True)
                 return
             owner_view = self.owner_view
@@ -94,7 +170,7 @@ async def search(ctx, *, query: str):
 
             async def notify(text):
                 try:
-                    await interaction.edit_original_response(content=text, view=owner_view)
+                    await interaction.edit_original_response(content=text, embed=None, view=owner_view)
                 except Exception:
                     try:
                         await interaction.followup.send(text, ephemeral=True)
@@ -117,10 +193,11 @@ async def search(ctx, *, query: str):
 
             started = False
             first = None
+            eta_before = _eta_for_new_track(player)
             try:
                 async with player.queue_lock:
                     for track in picked:
-                        track.extras = {"requester": ctx.author.display_name}
+                        track.extras = {"requester": user.display_name}
                         await player.queue.put_wait(track)
                     if fairplay_enabled[interaction.guild.id]:
                         apply_fairplay_order(player)
@@ -129,6 +206,7 @@ async def search(ctx, *, query: str):
                         first = player.queue.get()
                         await player.play(first)
                         first = None
+                    pos_after = len(player.queue)
                     save_music_settings()
             except Exception as e:
                 if first is not None:
@@ -141,31 +219,63 @@ async def search(ctx, *, query: str):
                 return
 
             owner_view.stop()
-            names = ", ".join(f"**{t.title[:40]}**" for t in picked[:2]) + (f" +{len(picked) - 2} more" if len(picked) > 2 else "")
-            text = f"{'▶️ Playing' if started else '➕ Queued'}: {names}"
+            if len(picked) == 1:
+                result_embed = _queued_track_embed(
+                    picked[0],
+                    heading="Now Playing" if started else "Added to Queue",
+                    position=None if started else pos_after,
+                    eta_ms=None if started else eta_before,
+                    requester=user.display_name,
+                )
+            else:
+                lines = [
+                    f"`{i + 1}`  {safe_md_link(t.title, getattr(t, 'uri', None), 60)}  —  `{format_duration(getattr(t, 'length', 0) or 0)}`"
+                    for i, t in enumerate(picked)
+                ]
+                result_embed = discord.Embed(
+                    title=f"{'▶️ Started Playback' if started else '➕ Queued'} • {len(picked)} Track(s)",
+                    description="\n".join(lines)[:3500],
+                    color=ACCENT_MUSIC,
+                )
+                result_embed.set_author(name="QUEUE UPDATED")
             try:
-                await interaction.edit_original_response(content=text, view=None)
+                await interaction.edit_original_response(embed=result_embed, view=None)
             except Exception:
                 try:
-                    await interaction.followup.send(text, ephemeral=True)
+                    await interaction.followup.send(embed=result_embed, ephemeral=True)
                 except Exception:
                     pass
+            if not started and player.current:
+                await refresh_now_playing(player)
 
     class SearchView(LuffyPanel):
         def __init__(self):
-            super().__init__(timeout=30)
+            super().__init__(timeout=45, embed=search_embed)
             self.message = None
             self.add_item(SearchSelect(self))
 
         async def on_timeout(self):
             if self.message:
                 try:
-                    await self.message.edit(content="⌛ Search expired.", view=None)
+                    await self.message.edit(
+                        embed=discord.Embed(description="⌛ Search expired — run `,search` again.", color=ACCENT_WARN),
+                        view=None,
+                    )
                 except Exception:
                     pass
 
     view = SearchView()
-    view.message = await ctx.send(f"🔎 **{query[:60]}**", view=view)
+    msg = await send_msg(embed=search_embed, view=view)
+    view.message = msg
+
+
+@bot.command(aliases=["s"])
+@commands.guild_only()
+async def search(ctx, *, query: str):
+    """Shows a numbered results card + multi-select dropdown to queue songs."""
+    async with ctx.typing():
+        await run_search_panel(ctx, query)
+
 
 @bot.command(aliases=["p"])
 @commands.guild_only()
@@ -180,17 +290,17 @@ async def play(ctx, *, query: str):
     async with ctx.typing():
         result = await search_track(query)
 
-    if result is None:
-        await ctx.send(f"❌ Couldn't find that: {query}")
-        return
-    if isinstance(result, wavelink.Playlist) and not result.tracks:
+    if result is None or (isinstance(result, wavelink.Playlist) and not result.tracks):
         await ctx.send(f"❌ Couldn't find that: {query}")
         return
 
-    reply = None
+    reply_embed = None
     first = None
+    was_playing = False
     try:
+        eta_before = _eta_for_new_track(player)
         async with player.queue_lock:
+            was_playing = bool(player.playing)
             if isinstance(result, wavelink.Playlist):
                 for track in result.tracks:
                     track.extras = {"requester": ctx.author.display_name}
@@ -199,14 +309,31 @@ async def play(ctx, *, query: str):
                     raise ValueError("the playlist contained no playable tracks")
                 if fairplay_enabled[ctx.guild.id]:
                     apply_fairplay_order(player)
-                reply = f"➕ Queued playlist **{result.name}** ({added} songs)."
+                total_ms = sum(int(getattr(t, "length", 0) or 0) for t in result.tracks if not getattr(t, "is_stream", False))
+                reply_embed = discord.Embed(
+                    title=f"📁 {result.name[:100]}",
+                    description=f"Queued **{added}** song(s)  •  `{format_duration(total_ms)}` total length",
+                    color=ACCENT_MUSIC,
+                )
+                reply_embed.set_author(name="PLAYLIST QUEUED")
+                reply_embed.add_field(name="Requested by", value=ctx.author.display_name, inline=True)
+                reply_embed.add_field(name="Queue size", value=f"`{len(player.queue)}`", inline=True)
+                first_art = getattr(result.tracks[0], "artwork", None) if result.tracks else None
+                if first_art:
+                    reply_embed.set_thumbnail(url=first_art)
             else:
                 result.extras = {"requester": ctx.author.display_name}
                 await player.queue.put_wait(result)
                 if fairplay_enabled[ctx.guild.id]:
                     apply_fairplay_order(player)
-                if player.playing:
-                    reply = f"➕ Queued: **{result.title}** ({format_duration(result.length)})"
+                if was_playing:
+                    reply_embed = _queued_track_embed(
+                        result,
+                        heading="Added to Queue",
+                        position=len(player.queue),
+                        eta_ms=eta_before,
+                        requester=ctx.author.display_name,
+                    )
 
             if not player.playing:
                 first = player.queue.get()
@@ -222,8 +349,11 @@ async def play(ctx, *, query: str):
         print(f"[Music] play() failed: {e}")
         await ctx.send(f"❌ Something went wrong queueing that: {e}")
         return
-    if reply:
-        await ctx.send(reply)
+    if reply_embed is not None:
+        await ctx.send(embed=reply_embed)
+    if was_playing and player.current:
+        await refresh_now_playing(player)
+
 
 @bot.command(aliases=["pnext"])
 @commands.guild_only()
@@ -241,14 +371,26 @@ async def playnext(ctx, *, query: str):
         await ctx.send(f"❌ Couldn't find that: {query}")
         return
 
-    reply = None
+    reply_embed = None
     first = None
+    was_playing = False
     try:
         async with player.queue_lock:
+            was_playing = bool(player.playing)
             result.extras = {"requester": ctx.author.display_name}
             player.queue.put_at(0, result)
-            if player.playing:
-                reply = f"⏫ Queued next: **{result.title}** ({format_duration(result.length)})"
+            if was_playing:
+                current = getattr(player, "current", None)
+                rem = 0
+                if current is not None and not getattr(current, "is_stream", False):
+                    rem = max(0, int(getattr(current, "length", 0) or 0) - int(getattr(player, "position", 0) or 0))
+                reply_embed = _queued_track_embed(
+                    result,
+                    heading="Queued Up Next",
+                    position=1,
+                    eta_ms=rem,
+                    requester=ctx.author.display_name,
+                )
             else:
                 first = player.queue.get()
                 await player.play(first)
@@ -263,49 +405,55 @@ async def playnext(ctx, *, query: str):
         print(f"[Music] playnext() failed: {e}")
         await ctx.send(f"❌ Something went wrong queueing that: {e}")
         return
-    if reply:
-        await ctx.send(reply)
+    if reply_embed is not None:
+        await ctx.send(embed=reply_embed)
+    if was_playing and player.current:
+        await refresh_now_playing(player)
+
 
 AMBIENCE_PRESETS = {
-    "rain": "heavy rain sounds ambience 1 hour",
-    "thunder": "thunderstorm sounds ambience",
-    "fire": "crackling fireplace sounds ambience",
-    "wind": "wind sounds ambience",
-    "crickets": "crickets night sounds ambience",
-    "birds": "birds chirping forest ambience",
-    "cafe": "coffee shop ambience chatter sounds",
-    "study": "lofi study beats ambience",
+    "rain": ("heavy rain sounds ambience 1 hour", "🌧️", "Heavy rain for focus or sleep"),
+    "thunder": ("thunderstorm sounds ambience", "⛈️", "Rolling thunder & storm ambience"),
+    "fire": ("crackling fireplace sounds ambience", "🔥", "Warm cozy fireplace crackle"),
+    "wind": ("wind sounds ambience", "💨", "Calm breeze & drifting wind"),
+    "crickets": ("crickets night sounds ambience", "🦗", "Quiet summer night crickets"),
+    "birds": ("birds chirping forest ambience", "🐦", "Morning forest birdsong"),
+    "cafe": ("coffee shop ambience chatter sounds", "☕", "Cozy café murmur & espresso"),
+    "study": ("lofi study beats ambience", "📚", "Chill lo-fi beats for deep focus"),
 }
 
-@bot.command()
-@commands.guild_only()
-async def ambience(ctx, preset: str = None):
-    if preset is None or preset.lower() not in AMBIENCE_PRESETS:
-        options = ", ".join(AMBIENCE_PRESETS.keys())
-        await ctx.send(f"🎧 Available presets: **{options}**\nUsage: `,ambience <preset>`")
-        return
 
-    player = await ensure_voice(ctx)
+async def _start_ambience(ctx_or_inter, preset_key: str):
+    is_inter = isinstance(ctx_or_inter, discord.Interaction)
+    user = ctx_or_inter.user if is_inter else ctx_or_inter.author
+
+    async def notify(text):
+        if is_inter:
+            if ctx_or_inter.response.is_done():
+                await ctx_or_inter.followup.send(text, ephemeral=True)
+            else:
+                await ctx_or_inter.response.send_message(text, ephemeral=True)
+        else:
+            await ctx_or_inter.send(text)
+
+    player = await ensure_voice(ctx_or_inter, notify=notify)
     if player is None:
         return
-
-    query = AMBIENCE_PRESETS[preset.lower()]
-    async with ctx.typing():
-        result = await search_track(query)
+    query, emoji, _desc = AMBIENCE_PRESETS[preset_key]
+    result = await search_track(query)
     if result is None or isinstance(result, wavelink.Playlist):
-        await ctx.send(f"❌ Couldn't find ambience for **{preset}**.")
+        await notify(f"❌ Couldn't find ambience for **{preset_key}**.")
         return
-
-    result.extras = {"requester": f"{ctx.author.display_name} (ambience)"}
+    result.extras = {"requester": f"{user.display_name} (ambience)"}
     try:
         async with player.queue_lock:
             saved_items = list(player.queue)
             saved_mode = player.queue.mode
             player.queue.reset()
             await player.queue.put_wait(result)
-            player.queue.mode = wavelink.QueueMode.loop  # keeps this one track looping until ,stop
+            player.queue.mode = wavelink.QueueMode.loop
             if player.playing:
-                await player.stop()  # ends current track, queue auto-advances to the ambience track
+                await player.stop()
             else:
                 first = player.queue.get()
                 await player.play(first)
@@ -319,7 +467,56 @@ async def ambience(ctx, preset: str = None):
         except Exception:
             pass
         print(f"[Music] ambience() failed: {e!r}")
-        await ctx.send(f"❌ Something went wrong starting ambience: {e}")
+        await notify(f"❌ Something went wrong starting ambience: {e}")
+        return
+    embed = discord.Embed(
+        title=f"{emoji} {preset_key.title()} Ambience",
+        description="Now looping smoothly in voice. Use `,stop` to end or `,ambience` to switch vibes.",
+        color=ACCENT_MUSIC,
+    )
+    embed.set_author(name="AMBIENCE RADIO")
+    if is_inter:
+        await ctx_or_inter.followup.send(embed=embed)
+    else:
+        await ctx_or_inter.send(embed=embed)
+
+
+@bot.command()
+@commands.guild_only()
+async def ambience(ctx, preset: str = None):
+    if preset is None or preset.lower() not in AMBIENCE_PRESETS:
+        embed = discord.Embed(
+            title="🎧 Ambience Radio",
+            description="\n".join(f"{emoji} **{key.title()}** — {desc}" for key, (_, emoji, desc) in AMBIENCE_PRESETS.items()),
+            color=ACCENT_INFO,
+        )
+        embed.set_author(name="PICK A SOUNDSCAPE")
+        embed.set_footer(text="Select a preset below or run ,ambience <name>")
+
+        class AmbienceSelect(discord.ui.Select):
+            def __init__(self, view):
+                self.owner_view = view
+                options = [
+                    discord.SelectOption(label=key.title(), value=key, description=desc, emoji=emoji)
+                    for key, (_, emoji, desc) in AMBIENCE_PRESETS.items()
+                ]
+                super().__init__(placeholder="Pick a looping ambience sound...", options=options, row=0)
+
+            async def callback(self, interaction: discord.Interaction):
+                if interaction.user.id != ctx.author.id:
+                    await interaction.response.send_message("Run `,ambience` yourself to pick a soundscape.", ephemeral=True)
+                    return
+                await interaction.response.defer()
+                self.owner_view.stop()
+                await _start_ambience(interaction, self.values[0])
+
+        class AmbienceView(LuffyPanel):
+            def __init__(self):
+                super().__init__(timeout=60, embed=embed)
+                self.add_item(AmbienceSelect(self))
+
+        await ctx.send(embed=embed, view=AmbienceView())
         return
 
-    await ctx.send(f"🎧 Playing **{preset}** ambience on loop. Use `,stop` to end, or `,ambience <other>` to switch.")
+    async with ctx.typing():
+        await _start_ambience(ctx, preset.lower())

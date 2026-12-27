@@ -3,83 +3,86 @@ import re
 
 from .config import DEFAULT_PREFIX, EMOJI
 from .core import bot
+from .embeds import ACCENT_BRAND, ACCENT_GOLD, ACCENT_MUSIC, ACCENT_DANGER
 from .storage import get_guild_prefix
 from .v2 import LuffyPanel
 
 
 HELP_CATEGORIES = {
     "general": {
-        "label": "General",
+        "label": "General & AI",
         "emoji": EMOJI["help"],
-        "short": "Chat, memory, images, reminders, fun",
-        "description": "Mention me or reply to me to chat with the AI. Send a link and I can read it too.",
-        "color": discord.Color.blurple(),
+        "short": "AI chat, memory, images, research, reminders",
+        "description": "Mention me or reply to me to chat with the AI (plain-text replies). Send any link and I can read it too.",
+        "color": ACCENT_BRAND,
         "commands": [
-            ("ping", "Health check"),
-            ("unlockai <code>", "Manage Server - unlock AI chat on this server with a code from the bot owner"),
+            ("ping", "Latency, uptime & Lavalink health check"),
+            ("unlockai <code>", "Manage Server — unlock AI chat with a code from the owner"),
             ("aistatus", "Check whether AI is unlocked on this server"),
-            ("help [command]", "Shows this menu, or details on one command"),
+            ("help [command]", "Shows this hub, or details on one command"),
             ("setprefix <prefix>", "Change this server's text-command prefix (Manage Server)"),
-            ("clearmemory", "Clear your saved memory"),
-            ("remember <text>", "Save something to memory"),
-            ("image <prompt>", "Generate an image (FLUX)"),
+            ("profile", "View your nickname, remembered facts & interaction count"),
+            ("remember <text>", "Save a nickname or fact to your AI memory"),
+            ("forget", "Clear your nickname and explicitly-remembered facts"),
+            ("clearmemory", "Clear your saved conversation memory"),
+            ("image <prompt>", "Generate an image (FLUX) with one-click regenerate"),
             ("summarize [count]", "Summarize the last N messages (default 20)"),
-            ("ask-deep <question>", "Deep web research with Kimi K3.1 Pro (slower; best for hard/current questions)"),
+            ("ask-deep <question>", "Deep web research with Kimi K3.1 Pro"),
             ("remindme <10m|2h|30s|1d> <text>", "Timed reminder"),
-            ("8ball <question>", "Ask the magic 8-ball"),
-            ("roast [@user]", "Playful roast"),
+            ("8ball <question>", "Ask the mystical magic 8-ball"),
+            ("roast [@user]", "Playful roast card"),
             ("cook", "AI roast + total chaos mode"),
             ("chill", "AI ultra-relaxed chill mode"),
             ("normal", "Back to the normal AI personality"),
             ("mode", "Show the current AI mode"),
-            ("ship @user1 [@user2]", "Ship compatibility %"),
-            ("tictactoe @user", "Challenge someone to a multiplayer Tic-Tac-Toe match"),
-            ("guessthesong (,gts)", "Music minigame - guess the song from a clip"),
-            ("guessthesongleaderboard (,gtslb)", "Top scorers for the guessing game"),
+            ("ship @user1 [@user2]", "Love compatibility meter card"),
+            ("tictactoe @user", "Challenge someone to Tic-Tac-Toe with rematch"),
+            ("guessthesong (,gts)", "Music minigame — guess the song from a clip"),
+            ("guessthesongleaderboard (,gtslb)", "Top scorers for Guess the Song"),
         ],
     },
     "music": {
-        "label": "Music",
+        "label": "Music Studio",
         "emoji": EMOJI["musicplayer"],
-        "short": "Play music, queues, effects and DJ controls",
-        "description": "Now Playing shows a live card with album art, time remaining and control buttons.",
-        "color": discord.Color.green(),
+        "short": "Glass Vinyl player, FX deck, queue & live lyrics",
+        "description": "Now Playing renders a **Studio Glass Vinyl** card tinted to the album cover with a unique waveform progress bar and one-tap controls.",
+        "color": ACCENT_MUSIC,
         "groups": [
             ("▶️ Playback", [
-                ("play <song/URL>", "Play or queue a song"),
+                ("play <song/URL> (,p)", "Play or queue a song, URL, or playlist"),
                 ("playnext <song/URL> (,pnext)", "Queue a song to play right after this one"),
-                ("search <query> (,s)", "Pick song(s) from a dropdown - voice is only needed when queuing"),
+                ("search <query> (,s)", "Pick song(s) from a numbered preview + dropdown"),
                 ("skip", "Skip the current song"),
                 ("pause / resume", "Pause or resume playback"),
-                ("stop", "Stop and clear the queue"),
-                ("rewind [seconds]", "Move playback backward (default 10 seconds)"),
-                ("forward [seconds]", "Move playback forward (default 10 seconds)"),
+                ("stop", "Stop playback and clear the queue"),
+                ("rewind [seconds] (,back)", "Move playback backward (default 10s)"),
+                ("forward [seconds] (,ff)", "Move playback forward (default 10s)"),
             ]),
-            ("🎚️ Queue & Volume", [
-                ("queue [page] (,q)", "Show a paginated queue with durations"),
-                ("nowplaying (,np)", "Show the current song"),
-                ("lyrics [artist - song] (,ly)", "Live synced lyrics; Malayalam/Tamil/Hindi script shown as Manglish/Tanglish/Hinglish (toggle button)"),
-                ("trackinfo", "Show detailed information about the current song"),
-                ("musicstatus", "Show music session settings and connection state"),
-                ("loop", "Toggle looping the current song"),
-                ("shuffle", "Shuffle the queue"),
-                ("volume [0-100]", "Get or set the volume"),
+            ("🎚️ Queue & Live Card", [
+                ("queue [page] (,q)", "Interactive queue dashboard with ETAs"),
+                ("nowplaying (,np)", "Show the Studio Glass Now Playing card"),
+                ("lyrics [artist - song] (,ly)", "Live-synced lyrics + Manglish/Tanglish/Hinglish toggle"),
+                ("trackinfo", "Detailed track inspector with progress bar"),
+                ("musicstatus", "Live session telemetry, nodes & settings"),
+                ("loop", "Cycle Loop: Off → Track → Queue"),
+                ("shuffle", "Shuffle the upcoming queue"),
+                ("volume [0-100]", "Visual volume bar or set level"),
             ]),
-            ("🔌 Session", [
-                ("ambience <preset>", "Loop a chill ambience sound (rain/thunder/fire/etc)"),
+            ("🔌 Session & Radio", [
+                ("ambience [preset]", "Interactive soundscape picker (rain, fire, cafe, study...)"),
                 ("247", "Toggle 24/7 mode (stay in voice)"),
-                ("autoplay", "Toggle auto-continuing with similar songs"),
+                ("autoplay", "Toggle auto-continuing with similar tracks"),
                 ("leave (,dc)", "Disconnect from voice"),
-                ("clearupcoming", "Clear upcoming songs without stopping the current one"),
+                ("clearupcoming (,clearup)", "Clear upcoming songs without stopping"),
             ]),
             ("🗂️ Queue Tools", [
                 ("move <from> <to>", "Move a queued song's position"),
                 ("remove <position>", "Remove a specific song from the queue"),
                 ("skipto <position>", "Skip straight to a queue position"),
                 ("replay", "Restart the current song from 0:00"),
-                ("grab", "Show the current song's link and info"),
+                ("grab", "Show the current song's link & details"),
                 ("fairplay", "Toggle round-robin queue by requester"),
-                ("musicsetup #channel (,songrequest)", "Manage Server - turn a channel into a jukebox: type a song there to queue it, one message updates in place"),
+                ("musicsetup #channel (,songrequest)", "Manage Server — dedicated Jukebox channel"),
             ]),
             ("🎛️ Effects & DJ", [
                 ("bassboost / treble", "Toggle bass or treble boost"),
@@ -87,22 +90,22 @@ HELP_CATEGORIES = {
                 ("8d / rotation", "Toggle panning/rotation effects"),
                 ("karaoke", "Toggle vocal-reduction filter"),
                 ("tremolo / vibrato", "Toggle tremolo or vibrato"),
-                ("effectsoff", "Clear all active effects and pitch"),
+                ("effectsoff", "Clear all active effects, speed & pitch"),
                 ("speed [0.5-2.0]", "Get or set playback speed"),
                 ("pitch [-12 to 12]", "Get or set pitch shift in semitones"),
                 ("seek <sec|mm:ss>", "Jump to a timestamp"),
-                ("setdj @role", "Manage Server - restrict music controls to a role"),
+                ("setdj @role", "Manage Server — restrict music controls to a role"),
             ]),
         ],
     },
     "playlists": {
         "label": "Personal Playlists",
         "emoji": EMOJI["openfolder"],
-        "short": "Save songs to your own playlists",
-        "description": "Up to 5 playlists per person, 500 songs each.",
-        "color": discord.Color.gold(),
+        "short": "Browse, paginate & play your saved playlists",
+        "description": "Up to 5 playlists per person, 500 songs each — complete with interactive browser, pagination & one-click Play All.",
+        "color": ACCENT_GOLD,
         "commands": [
-            ("playlist [name]", "List your playlists, or view one's songs"),
+            ("playlist [name]", "Interactive playlist library browser or paginated track view"),
             ("playlist create <name>", "Create a new playlist"),
             ("playlist delete <name>", "Delete a playlist"),
             ("playlist rename <old> <new>", "Rename a playlist"),
@@ -114,9 +117,9 @@ HELP_CATEGORIES = {
     "moderation": {
         "label": "Moderation",
         "emoji": EMOJI["adminpanel"],
-        "short": "Kick, ban, mute, warn and manage your members",
-        "description": "Needs the relevant Discord permission (Timeout Members, Manage Messages, Kick/Ban Members, Manage Channels, or Manage Server, depending on the command).",
-        "color": discord.Color.red(),
+        "short": "Kick, ban, timeout, warn & mod case history",
+        "description": "Needs the relevant Discord permission (Timeout Members, Manage Messages, Kick/Ban Members, Manage Channels, or Manage Server).",
+        "color": ACCENT_DANGER,
         "groups": [
             ("⚠️ Discipline", [
                 ("timeout @user <10m|2h|1d> [reason] (,mute)", "Timeout a member"),
@@ -124,20 +127,20 @@ HELP_CATEGORIES = {
                 ("warn @user [reason]", "Warn a member"),
                 ("note @user <text>", "Log a mod note (no action taken)"),
                 ("kick @user [reason]", "Kick a member"),
-                ("ban @user [reason]", "Ban a user (works even if they've left)"),
+                ("ban @user [reason]", "Ban a user (works even if they left)"),
                 ("unban <user id> [reason]", "Unban a user"),
                 ("softban @user [reason]", "Kick + clear recent messages, then unban"),
             ]),
-            ("🔍 Records", [
-                ("modpanel @user", "Open a button-based moderation dashboard"),
-                ("warns [@user]", "Paged warning history (toggle with the buttons)"),
-                ("cases [@user]", "Paged history of every mod action on a member, newest first"),
+            ("🔍 Records & Panel", [
+                ("modpanel @user", "Interactive moderation dashboard with risk badge"),
+                ("warns [@user]", "Paged warning history with toggle"),
+                ("cases [@user]", "Paged history of every mod action, newest first"),
                 ("case <id>", "Full details of one case"),
                 ("reason <id> <text> (,editcase)", "Edit a case's reason"),
-                ("unwarn <id> [reason]", "Remove one warning (kept in history, struck through)"),
-                ("clearwarns @user [reason]", "Clear all of a member's active warnings"),
-                ("deletecase <id>", "Manage Server - delete a case entry"),
-                ("modlog #channel", "Manage Server - auto-post cases there"),
+                ("unwarn <id> [reason]", "Remove one warning (kept struck through)"),
+                ("clearwarns @user [reason]", "Clear all active warnings"),
+                ("deletecase <id>", "Manage Server — delete a case entry"),
+                ("modlog #channel", "Manage Server — auto-post cases there"),
             ]),
             ("🛠️ Channel Tools", [
                 ("purge <1-100> (,clear)", "Bulk-delete messages"),
@@ -149,8 +152,8 @@ HELP_CATEGORIES = {
     "owner": {
         "label": "Owner-only",
         "emoji": EMOJI["crown"],
-        "short": "Bot owner controls",
-        "description": None,
+        "short": "Bot owner controls & diagnostics",
+        "description": "Restricted strictly to the bot owner.",
         "color": discord.Color.dark_gold(),
         "commands": [
             ("aicode [uses]", "Generate an AI unlock code in a private channel"),
@@ -159,8 +162,8 @@ HELP_CATEGORIES = {
             ("ailist", "List unlocked servers and unused codes"),
             ("revokecodes", "Delete every unused unlock code"),
             ("setchannel / removechannel", "Restrict/unrestrict AI chat to one channel"),
-            ("stats", "Bot usage stats"),
-            ("block / unblock <@user|id>", "Block or unblock a user from the AI"),
+            ("stats", "Bot usage & token telemetry"),
+            ("block / unblock <@user|id>", "Block or unblock a user from AI"),
             ("blocklist", "Show blocked users"),
             ("leaveall [confirm]", "Leave every other server"),
             ("reactions [on|off]", "Toggle situational reactions/gifs"),
@@ -170,8 +173,13 @@ HELP_CATEGORIES = {
 }
 
 
+def _apply_prefix(text, prefix):
+    if not text or prefix == ",":
+        return text
+    return re.sub(r"(?<![A-Za-z0-9]),([A-Za-z0-9_-]+)", lambda m: f"{prefix}{m.group(1)}", text)
+
+
 def _iter_all_commands():
-    """Yields (category_key, cmd_string, desc) across every category, flat or grouped."""
     for key, data in HELP_CATEGORIES.items():
         if data.get("groups"):
             for _, cmds in data["groups"]:
@@ -181,9 +189,14 @@ def _iter_all_commands():
             for cmd, desc in data["commands"]:
                 yield key, cmd, desc
 
+
+def _category_command_count(data):
+    if data.get("groups"):
+        return sum(len(cmds) for _, cmds in data["groups"])
+    return len(data.get("commands", ()))
+
+
 def _command_names(cmd):
-    """Extracts all invokable names from a help-table entry like 'bassboost / treble',
-    'kick @user [reason]', or 'move <from> <to>' - handles the ' / ' compound-entry style."""
     names = []
     for part in cmd.split(" / "):
         first = re.split(r"[ (]", part.strip())[0]
@@ -191,9 +204,9 @@ def _command_names(cmd):
             names.append(first.lower())
     return names
 
+
 def find_command_help(query):
-    """Matches a bare command name or alias (e.g. 'mute', 'gts', 'treble') to its full help entry."""
-    query = query.strip().lstrip(",").lower().split()[0] if query.strip() else ""
+    query = query.strip().lstrip(",!/.").lower().split()[0] if query and query.strip() else ""
     if not query:
         return None
     for key, cmd, desc in _iter_all_commands():
@@ -203,7 +216,7 @@ def find_command_help(query):
             return key, cmd, desc
     return None
 
-# Minimal permissions the bot needs for its commands (no Administrator required).
+
 INVITE_PERMISSIONS = discord.Permissions(
     view_channel=True,
     send_messages=True,
@@ -222,6 +235,7 @@ INVITE_PERMISSIONS = discord.Permissions(
     speak=True,
 )
 
+
 def _invite_url():
     if bot.user is None:
         return None
@@ -231,9 +245,8 @@ def _invite_url():
         scopes=("bot", "applications.commands"),
     )
 
+
 def _chip_names(cmd):
-    """'playlist add <name> <song>' -> 'playlist add', 'lock / unlock [#channel]' -> ['lock', 'unlock'].
-    Stops at the first argument-looking token (<x>, [x], @x, #x, (alias) or a digit)."""
     names = []
     for part in cmd.split(" / "):
         words = []
@@ -245,6 +258,7 @@ def _chip_names(cmd):
             names.append(" ".join(words))
     return names
 
+
 def _chips(cmds):
     seen, out = set(), []
     for cmd, _ in cmds:
@@ -254,61 +268,83 @@ def _chips(cmds):
                 out.append(f"`{name}`")
     return " ".join(out)
 
+
 def build_help_home_embed(prefix=DEFAULT_PREFIX):
+    total_cmds = sum(_category_command_count(data) for data in HELP_CATEGORIES.values())
+    cat_lines = [
+        f"{data['emoji']} **{data['label']}** (`{_category_command_count(data)}`) — {data['short']}"
+        for data in HELP_CATEGORIES.values()
+    ]
     embed = discord.Embed(
-        title=f"{EMOJI['help']} Help Panel",
+        title="Command Hub",
         description=(
-            "Select a category from the dropdown menu below to explore my commands.\n\n"
-            f"Use `{prefix}help (command)` for details about a specific command."
+            f"Browse **{total_cmds}** commands across **{len(HELP_CATEGORIES)}** modules using the dropdown below.\n"
+            f"Server prefix: `{prefix}`  •  Slash commands: `/`"
         ),
-        color=discord.Color.blurple(),
+        color=ACCENT_BRAND,
     )
+    embed.set_author(name="MINI LUFFY  •  AI + STUDIO MUSIC + MOD")
+    embed.add_field(name="Modules", value="\n".join(cat_lines), inline=False)
+    embed.set_footer(text=f"Tip: {prefix}help <command> for usage, aliases & examples")
     if bot.user is not None:
         embed.set_thumbnail(url=bot.user.display_avatar.url)
     return embed
 
+
 def build_help_category_embed(key, prefix=DEFAULT_PREFIX):
     data = HELP_CATEGORIES[key]
+    count = _category_command_count(data)
     embed = discord.Embed(
         title=f"{data['emoji']} {data['label']}",
         description=data.get("description") or data.get("short") or None,
-        color=data.get("color", discord.Color.blurple()),
+        color=data.get("color", ACCENT_BRAND),
     )
+    embed.set_author(name=f"CATEGORY  •  {count} ENTRIES")
     groups = data.get("groups") or [(data["label"], data["commands"])]
-    body = "\n\n".join(f"__{name}__\n{_chips(cmds)}" for name, cmds in groups)
-    # chips live in one block under the intro; stay inside the 4096-char embed description limit
+    body = "\n\n".join(f"**{name}**\n{_chips(cmds)}" for name, cmds in groups)
     intro = (embed.description + "\n\n") if embed.description else ""
-    embed.description = (intro + body)[:4000]
-    embed.set_footer(text=f"{prefix}help <command> for details on any command")
+    embed.description = (intro + body)[:3700]
+    embed.set_footer(text=f"{prefix}help <command> for full details • Prefix: {prefix}")
     return embed
+
 
 def build_command_detail_embed(key, cmd, desc, prefix=DEFAULT_PREFIX):
     data = HELP_CATEGORIES[key]
     names = _chip_names(cmd)
     aliases = re.findall(r",(\w+)", cmd)
+    usage_raw = _apply_prefix(cmd.split(" (,")[0], prefix)
     embed = discord.Embed(
         title=f"{data['emoji']} {prefix}{names[0] if names else cmd}",
-        description=desc,
-        color=data.get("color", discord.Color.blurple()),
+        description=_apply_prefix(desc, prefix),
+        color=data.get("color", ACCENT_BRAND),
     )
-    embed.add_field(name="Usage", value=f"`{prefix}{cmd.split(' (,')[0]}`", inline=False)
+    embed.set_author(name=f"COMMAND DETAIL  •  {data['label'].upper()}")
+    embed.add_field(name="Usage", value=f"`{prefix}{usage_raw}`", inline=False)
     if aliases:
-        embed.add_field(name="Aliases", value=" ".join(f"`{prefix}{a}`" for a in aliases), inline=False)
-    embed.set_footer(text=f"Category: {data['label']}")
+        embed.add_field(name="Aliases", value="  ".join(f"`{prefix}{a}`" for a in aliases), inline=True)
+    embed.add_field(name="Slash", value=f"`/{names[0]}`" if names else "`—`", inline=True)
+    embed.set_footer(text=f"Category: {data['label']} • <> required, [] optional")
     return embed
+
 
 class HelpSelect(discord.ui.Select):
     def __init__(self, prefix=DEFAULT_PREFIX):
         self.prefix = prefix
         options = [
-            discord.SelectOption(label=data["label"], value=key, description=data["short"][:100], emoji=data["emoji"])
+            discord.SelectOption(
+                label=data["label"],
+                value=key,
+                description=f"{_category_command_count(data)} cmds • {data['short']}"[:100],
+                emoji=data["emoji"],
+            )
             for key, data in HELP_CATEGORIES.items()
         ]
-        super().__init__(placeholder="Select a category...", options=options, row=0)
+        super().__init__(placeholder="Explore a command category...", options=options, row=0)
 
     async def callback(self, interaction: discord.Interaction):
-        # Answer privately so anyone can browse without flooding the channel or hijacking the panel.
-        await interaction.response.send_message(embed=build_help_category_embed(self.values[0], self.prefix), ephemeral=True)
+        embed = build_help_category_embed(self.values[0], self.prefix)
+        await interaction.response.send_message(embed=embed, ephemeral=True)
+
 
 class HelpView(LuffyPanel):
     def __init__(self, prefix=DEFAULT_PREFIX):
@@ -318,7 +354,7 @@ class HelpView(LuffyPanel):
         self.add_item(HelpSelect(prefix))
         url = _invite_url()
         if url:
-            self.add_item(discord.ui.Button(label="Invite", emoji="↗️", url=url, row=1))
+            self.add_item(discord.ui.Button(label="Invite Mini Luffy", emoji="↗️", url=url, row=1))
 
     async def on_timeout(self):
         for child in self.controls:
@@ -329,6 +365,7 @@ class HelpView(LuffyPanel):
                 await self.message.edit(view=self)
             except Exception:
                 pass
+
 
 @bot.command()
 async def help(ctx, *, query: str = None):

@@ -4,11 +4,21 @@ from discord.ext import commands
 
 from ..config import EMOJI, OWNER_ID
 from ..core import bot
-from ..embeds import text_embed
-from .card import send_now_playing
+from ..embeds import ACCENT_BRAND, text_embed
+from .card import refresh_now_playing, send_now_playing
 from .node import ensure_lavalink_connected
-from .player import LuffyPlayer, apply_fairplay_order, format_duration, search_track, track_requester
-from .settings import autoplay_enabled, dj_check, dj_roles, fairplay_enabled, save_dj_roles, save_music_settings, save_songrequest_channels, songrequest_channels
+from .player import LuffyPlayer, apply_fairplay_order, format_duration, search_track
+from .settings import (
+    autoplay_enabled,
+    dj_check,
+    dj_roles,
+    fairplay_enabled,
+    save_dj_roles,
+    save_music_settings,
+    save_songrequest_channels,
+    songrequest_channels,
+)
+from .views import _build_track_info_embed
 
 
 def _clip(value, limit):
@@ -29,6 +39,9 @@ async def seek(ctx, time_str: str):
     if player is None or not player.current:
         await ctx.send("❌ Nothing is playing.")
         return
+    if getattr(player.current, "is_stream", False):
+        await ctx.send("❌ Can't seek on a live stream.")
+        return
     seconds = parse_seek_time(time_str)
     if seconds is None:
         await ctx.send("❌ Use a format like `90` (seconds) or `1:30` (mm:ss).")
@@ -44,6 +57,8 @@ async def seek(ctx, time_str: str):
         await ctx.send(f"❌ Couldn't seek: {e}")
         return
     await ctx.send(f"⏩ Seeked to **{format_duration(target_ms)}**.")
+    await refresh_now_playing(player)
+
 
 async def _seek_relative(ctx, seconds, direction):
     if not await dj_check(ctx):
@@ -51,6 +66,9 @@ async def _seek_relative(ctx, seconds, direction):
     player: LuffyPlayer = ctx.voice_client
     if player is None or not player.current:
         await ctx.send("❌ Nothing is playing.")
+        return
+    if getattr(player.current, "is_stream", False):
+        await ctx.send("❌ Can't seek on a live stream.")
         return
     if seconds <= 0 or seconds > 3600:
         await ctx.send("❌ Seconds must be between 1 and 3600.")
@@ -67,7 +85,8 @@ async def _seek_relative(ctx, seconds, direction):
         await ctx.send(f"❌ Couldn't seek: {e}")
         return
     action = "Rewound" if direction < 0 else "Forwarded"
-    await ctx.send(f"⏩ {action} **{seconds}s** to **{format_duration(target_ms)}**.")
+    await ctx.send(f"{'⏪' if direction < 0 else '⏩'} {action} **{seconds}s** to **{format_duration(target_ms)}**.")
+    await refresh_now_playing(player)
 
 
 @bot.command(aliases=["back"])
@@ -104,6 +123,7 @@ def parse_seek_time(time_str):
         return parts[0] * 3600 + parts[1] * 60 + parts[2]
     return None
 
+
 @bot.command()
 @commands.guild_only()
 async def replay(ctx):
@@ -118,7 +138,9 @@ async def replay(ctx):
     except Exception as e:
         await ctx.send(f"❌ Couldn't replay: {e}")
         return
-    await ctx.send("🔁 Replaying from the start.")
+    await ctx.send("🔁 Replaying from `0:00`.")
+    await refresh_now_playing(player)
+
 
 @bot.command()
 @commands.guild_only()
@@ -127,18 +149,8 @@ async def grab(ctx):
     if player is None or not player.current:
         await ctx.send("❌ Nothing is playing.")
         return
-    track = player.current
-    title = _track_title(track, 300)
-    uri = getattr(track, "uri", None)
-    embed = discord.Embed(
-        title="🎵 Grabbed",
-        description=_clip(f"[{title}]({uri})" if uri else title, 4000),
-        color=discord.Color.green(),
-    )
-    embed.add_field(name="Duration", value=format_duration(getattr(track, "length", 0)), inline=True)
-    embed.add_field(name="Requested by", value=_clip(track_requester(track), 1024), inline=True)
-    if getattr(track, "artwork", None):
-        embed.set_thumbnail(url=track.artwork)
+    embed = _build_track_info_embed(player, player.current, heading="📌 Grabbed Track")
+    embed.set_author(name="SAVED LINK & DETAILS")
     await ctx.send(embed=embed)
 
 
@@ -149,17 +161,8 @@ async def trackinfo(ctx):
     if player is None or not player.current:
         await ctx.send("❌ Nothing is playing.")
         return
-    track = player.current
-    title = _track_title(track, 300)
-    uri = getattr(track, "uri", None)
-    embed = discord.Embed(title="🎵 Current Track", color=discord.Color.green())
-    embed.description = _clip(f"[{title}]({uri})" if uri else title, 4000)
-    embed.add_field(name="Artist", value=_clip(getattr(track, "author", None) or "Unknown", 1024), inline=True)
-    embed.add_field(name="Duration", value=format_duration(getattr(track, "length", 0)), inline=True)
-    embed.add_field(name="Requested by", value=_clip(track_requester(track), 1024), inline=True)
-    embed.add_field(name="Position", value=format_duration(player.position), inline=True)
-    if getattr(track, "artwork", None):
-        embed.set_thumbnail(url=track.artwork)
+    embed = _build_track_info_embed(player, player.current, heading="🎵 Current Track")
+    embed.set_author(name="TRACK INSPECTOR")
     await ctx.send(embed=embed)
 
 
@@ -181,7 +184,10 @@ async def fairplay(ctx):
             return
     save_music_settings()
     state = "ON" if fairplay_enabled[ctx.guild.id] else "OFF"
-    await ctx.send(f"⚖️ Fair-queue mode turned **{state}** - queue now rotates by requester.")
+    await ctx.send(f"⚖️ Fair-queue mode turned **{state}** — queue rotates evenly by requester.")
+    if player and player.current:
+        await refresh_now_playing(player)
+
 
 @bot.command()
 @commands.guild_only()
@@ -202,7 +208,10 @@ async def move(ctx, from_pos: int, to_pos: int):
         player.queue.clear()
         for t in items:
             player.queue.put(t)
-    await ctx.send(f"🔀 Moved **{track.title}** to position {to_pos}.")
+    await ctx.send(f"🔀 Moved **{track.title}** to position `#{to_pos}`.")
+    if player.current:
+        await refresh_now_playing(player)
+
 
 @bot.command(aliases=["remove"])
 @commands.guild_only()
@@ -223,6 +232,9 @@ async def removesong(ctx, position: int):
         for t in items:
             player.queue.put(t)
     await ctx.send(f"🗑️ Removed **{track.title}** from the queue.")
+    if player.current:
+        await refresh_now_playing(player)
+
 
 @bot.command()
 @commands.guild_only()
@@ -253,6 +265,7 @@ async def skipto(ctx, position: int):
             return
     await ctx.send(f"⏭️ Skipped to **{_track_title(target)}**.")
 
+
 @bot.command(name="setdj")
 @commands.guild_only()
 async def setdj_cmd(ctx, role: discord.Role = None):
@@ -262,11 +275,12 @@ async def setdj_cmd(ctx, role: discord.Role = None):
     if role is None:
         dj_roles.pop(ctx.guild.id, None)
         save_dj_roles()
-        await ctx.send("✅ DJ role cleared - music controls are open to everyone again.")
+        await ctx.send("✅ DJ role cleared — music controls are open to everyone again.")
         return
     dj_roles[ctx.guild.id] = role.id
     save_dj_roles()
     await ctx.send(f"{EMOJI['permission']} DJ role set to {role.mention}. Only DJs (and Manage Server) can control music now.")
+
 
 @bot.command(name="musicsetup", aliases=["songrequest"])
 @commands.guild_only()
@@ -281,13 +295,25 @@ async def musicsetup_cmd(ctx, channel: discord.TextChannel = None):
         return
 
     embed = discord.Embed(
-        title="🎶 Song Requests",
+        title="🎶 Mini Luffy Jukebox",
         description=(
-            "Type a song name or link in this channel to queue it - your message gets deleted "
-            "automatically to keep things tidy. This message updates in place as songs play."
+            "Welcome to this server's dedicated song-request studio!\n"
+            "Just **type a song name or paste a link** below — your message cleans itself up "
+            "automatically and this single card transforms into a live **Studio Glass Vinyl** player."
         ),
-        color=discord.Color.blurple(),
+        color=ACCENT_BRAND,
     )
+    embed.set_author(name="IDLE • WAITING FOR REQUESTS")
+    embed.add_field(
+        name="How to use",
+        value=(
+            "• Join any voice channel first\n"
+            "• Type a title, artist, or YouTube / SoundCloud / Spotify link\n"
+            "• Use the live deck buttons for Pause, Skip, Loop, Lyrics & Studio FX"
+        ),
+        inline=False,
+    )
+    embed.set_footer(text="Run ,musicsetup with no channel to disable")
     try:
         msg = await channel.send(embed=embed)
     except discord.Forbidden:
@@ -299,7 +325,8 @@ async def musicsetup_cmd(ctx, channel: discord.TextChannel = None):
 
     songrequest_channels[ctx.guild.id] = {"channel_id": channel.id, "message_id": msg.id}
     save_songrequest_channels()
-    await ctx.send(f"✅ Song-request channel set to {channel.mention}.")
+    await ctx.send(f"✅ Jukebox channel set to {channel.mention}.")
+
 
 async def handle_song_request(message):
     """Called from on_message when someone types directly in a configured song-request channel."""

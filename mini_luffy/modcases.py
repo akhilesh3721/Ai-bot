@@ -241,10 +241,15 @@ class CasesPager(LuffyPanel):
 
     def _sync(self):
         self.page = max(0, min(self.page, self._pages() - 1))
-        prev_btn, next_btn, toggle, _close = self.controls
-        prev_btn.disabled = self.page == 0
-        next_btn.disabled = self.page >= self._pages() - 1
-        toggle.label = "Show all" if self.warnings_only else "Warnings only"
+        prev_btn = self.control_by_name("prev")
+        next_btn = self.control_by_name("next")
+        toggle = self.control_by_name("toggle")
+        if prev_btn is not None:
+            prev_btn.disabled = self.page == 0
+        if next_btn is not None:
+            next_btn.disabled = self.page >= self._pages() - 1
+        if toggle is not None:
+            toggle.label = "Show all" if self.warnings_only else "Warnings only"
 
     def embed(self):
         records = self._records()
@@ -252,9 +257,10 @@ class CasesPager(LuffyPanel):
         active = active_warning_count(self.guild.id, self.member.id)
         embed = discord.Embed(
             title=f"{title} • {self.member.display_name}"[:256],
-            description=f"{self.member.mention} • {len(records)} record(s) • {active} active warning(s)"[:4096],
+            description=f"{self.member.mention}  •  `{len(records)}` record(s)  •  `{active}` active warning(s)"[:4096],
             color=discord.Color.orange() if self.warnings_only else discord.Color.blurple(),
         )
+        embed.set_author(name=f"CASE LOG  •  PAGE {self.page + 1}/{self._pages()}")
         avatar = getattr(self.member, "display_avatar", None)
         if avatar:
             embed.set_thumbnail(url=avatar.url)
@@ -268,14 +274,18 @@ class CasesPager(LuffyPanel):
             reason = str(case.get("reason") or "No reason provided.")
             if case.get("removed"):
                 reason = f"~~{reason}~~ *(removed)*"
-            reason = reason[:1000]
-            stamp = str(case.get("timestamp") or "")[:10]
+            reason = reason[:900]
+            try:
+                when = datetime.fromisoformat(str(case.get("timestamp") or ""))
+                when_text = f"<t:{int(when.timestamp())}:R>"
+            except (ValueError, TypeError):
+                when_text = str(case.get("timestamp") or "")[:10]
             embed.add_field(
-                name=f"{emoji} #{case.get('id')} • {label}{duration} • {stamp}"[:256],
-                value=f"By <@{case.get('moderator_id')}>\n{reason}"[:1024],
+                name=f"{emoji} #{case.get('id')} • {label}{duration}"[:256],
+                value=f"By <@{case.get('moderator_id')}>  •  {when_text}\n{reason}"[:1024],
                 inline=False,
             )
-        embed.set_footer(text=f"Page {self.page + 1}/{self._pages()} • newest first • ,case <id> for details")
+        embed.set_footer(text=f"Newest first • ,case <id> for full details")
         return style_embed(embed)
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:

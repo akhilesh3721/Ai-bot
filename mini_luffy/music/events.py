@@ -5,7 +5,7 @@ import wavelink
 
 from ..core import bot
 from .card import cancel_now_playing_updates, disable_now_playing, send_now_playing
-from .player import LuffyPlayer, apply_filters, cancel_idle_disconnect, schedule_idle_disconnect, track_requester, update_voice_status, VOICE_STATUS_IDLE
+from .player import LuffyPlayer, apply_filters, cancel_idle_disconnect, format_duration, schedule_idle_disconnect, track_requester, update_voice_status, VOICE_STATUS_IDLE
 from .views import recent_tracks
 from .cmd_lyrics import stop_live
 from ..songgame import guessing_active
@@ -53,7 +53,12 @@ async def on_wavelink_track_start(payload: wavelink.TrackStartEventPayload):
         print(f"[Music] apply_filters failed: {e}")
     await update_voice_status(player, f"** Now Playing: {title[:100]} **")
     try:
-        recent_tracks[player.guild.id].append(f"{title} - {track_requester(track)}")
+        recent_tracks[player.guild.id].append({
+            "title": title,
+            "uri": getattr(track, "uri", None),
+            "duration": "Live" if getattr(track, "is_stream", False) else format_duration(getattr(track, "length", 0) or 0),
+            "requester": str(track_requester(track) or "Autoplay"),
+        })
     except Exception as e:
         print(f"[Music] recent_tracks append failed: {e!r}")
     try:
@@ -86,7 +91,7 @@ async def on_wavelink_track_end(payload: wavelink.TrackEndEventPayload):
     if player.queue.is_empty and not player.playing and not player.paused:
         if player.autoplay != wavelink.AutoPlayMode.enabled:
             await update_voice_status(player, VOICE_STATUS_IDLE)
-        await disable_now_playing(guild_id)
+        await disable_now_playing(guild_id, ended_label="ENDED", player=player)
         schedule_idle_disconnect(player)
 
 
@@ -176,7 +181,7 @@ async def on_wavelink_track_exception(payload: wavelink.TrackExceptionEventPaylo
             await update_voice_status(player, VOICE_STATUS_IDLE)
         except Exception:
             pass
-        await disable_now_playing(guild_id)
+        await disable_now_playing(guild_id, ended_label="ENDED", player=player)
         schedule_idle_disconnect(player)
 
 

@@ -161,16 +161,27 @@ async def lockai(ctx, guild_id: int = None):
 async def ailist(ctx):
     if not _is_owner(ctx):
         return
+    import discord
+    from .embeds import ACCENT_SUCCESS
     lines = []
-    for gid in _data["guilds"]:
+    for gid in list(_data["guilds"])[:60]:
         guild = None
         try:
             guild = bot.get_guild(int(gid))
         except (TypeError, ValueError):
             pass
-        lines.append(f"- {guild.name if guild else 'unknown server'} (`{gid}`)")
+        lines.append(f"• **{guild.name if guild else 'unknown server'}** (`{gid}`)")
+    if len(_data["guilds"]) > 60:
+        lines.append(f"… and {len(_data['guilds']) - 60} more")
     body = "\n".join(lines) or "None yet."
-    await ctx.send(f"🔓 **Unlocked servers ({len(lines)})**\n{body}\n\n🔑 Unused codes: **{len(_data['codes'])}**")
+    embed = discord.Embed(
+        title=f"🔓 Unlocked Servers ({len(_data['guilds'])})",
+        description=body[:3500],
+        color=ACCENT_SUCCESS,
+    )
+    embed.set_author(name="AI ACCESS REGISTRY")
+    embed.set_footer(text=f"🔑 Unused unlock codes: {len(_data['codes'])}")
+    await ctx.send(embed=embed)
 
 @bot.command(name="revokecodes")
 async def revokecodes(ctx):

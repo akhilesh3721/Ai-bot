@@ -1,3 +1,4 @@
+import time
 import discord
 from discord.ext import commands
 
@@ -24,6 +25,7 @@ class LuffyBot(commands.Bot):
         return await super().get_context(origin, cls=cls or LuffyContext)
 
 bot = LuffyBot(command_prefix=get_prefix, intents=intents, help_command=None)
+bot.started_at = time.time()
 
 
 @bot.check

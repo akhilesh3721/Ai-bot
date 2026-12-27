@@ -1,4 +1,6 @@
 import asyncio
+import random
+import time
 import discord
 from discord.ext import commands
 from urllib.parse import quote
@@ -7,29 +9,60 @@ from memory import clear_memory, forget_profile, get_profile, remember_fact, sav
 from .ai import parse_remember_command
 from .config import DEFAULT_PREFIX, OWNER_ID
 from .core import bot
-from .embeds import DEFAULT_EMBED_COLOR
+from .embeds import (
+    ACCENT_BRAND,
+    ACCENT_DANGER,
+    ACCENT_GOLD,
+    ACCENT_INFO,
+    ACCENT_SUCCESS,
+    ACCENT_WARN,
+    format_uptime,
+    meter_bar,
+)
 from .storage import allowed_channels, blocked_users, bot_stats, prefixes, save_allowed_channels, save_blocklist, save_prefixes
 from .usage import command_usage_error
+from .v2 import LuffyPanel, panel_button
 
 
 # --- BASIC COMMANDS ---
 @bot.command()
 async def ping(ctx):
-    # Gateway latency (discord websocket heartbeat, in ms)
-    gateway_latency = round(bot.latency * 1000)
-    embed = discord.Embed(title="🏓 Pong!")
-    embed.add_field(name="Gateway Latency", value=f"{gateway_latency} ms", inline=True)
-    # Display a friendly interpretation
-    if gateway_latency < 50:
-        interpretation = "🟢 Excellent connection"
-    elif gateway_latency < 100:
-        interpretation = "🟡 Good connection"
-    elif gateway_latency < 200:
-        interpretation = "🟠 Fair connection"
+    t0 = time.monotonic()
+    gateway_ms = round(bot.latency * 1000)
+    loading = discord.Embed(title="🏓 Pinging...", description="Measuring gateway & API round-trip...", color=ACCENT_INFO)
+    msg = await ctx.send(embed=loading)
+    api_ms = round((time.monotonic() - t0) * 1000)
+
+    if gateway_ms < 80:
+        color, health = ACCENT_SUCCESS, "🟢 Excellent"
+    elif gateway_ms < 150:
+        color, health = ACCENT_GOLD, "🟡 Good"
+    elif gateway_ms < 250:
+        color, health = ACCENT_WARN, "🟠 Fair"
     else:
-        interpretation = "🔴 High latency"
-    embed.set_footer(text=interpretation)
-    await ctx.send(embed=embed)
+        color, health = ACCENT_DANGER, "🔴 High latency"
+
+    uptime = format_uptime(time.time() - getattr(bot, "started_at", time.time()))
+    try:
+        import wavelink
+        nodes = sum(1 for n in wavelink.Pool.nodes.values() if n.status is wavelink.NodeStatus.CONNECTED)
+        lavalink_text = f"`{nodes}` online"
+    except Exception:
+        lavalink_text = "`—`"
+
+    embed = discord.Embed(title="🏓 Pong!", description=f"Connection status: **{health}**", color=color)
+    embed.set_author(name="SYSTEM DIAGNOSTICS")
+    embed.add_field(name="Gateway", value=f"`{gateway_ms} ms`", inline=True)
+    embed.add_field(name="API RTT", value=f"`{api_ms} ms`", inline=True)
+    embed.add_field(name="Uptime", value=f"`{uptime}`", inline=True)
+    embed.add_field(name="Servers", value=f"`{len(bot.guilds)}`", inline=True)
+    embed.add_field(name="Lavalink", value=lavalink_text, inline=True)
+    embed.set_footer(text=f"Signal meter: {meter_bar(max(0, 300 - gateway_ms), 300, width=8)}")
+    try:
+        await msg.edit(embed=embed)
+    except Exception:
+        pass
+
 
 @bot.hybrid_command(name="setprefix")
 @commands.guild_only()
@@ -65,10 +98,12 @@ async def setprefix(ctx, prefix: str):
         return
     await ctx.send(f"✅ Prefix changed to `{prefix}`. Slash commands are still available.")
 
+
 @bot.command()
 async def clearmemory(ctx):
     await asyncio.to_thread(clear_memory, ctx.author.id)
     await ctx.send("🧠 Memory cleared.")
+
 
 @bot.command()
 async def forget(ctx):
@@ -76,24 +111,39 @@ async def forget(ctx):
     await asyncio.to_thread(forget_profile, ctx.author.id)
     await ctx.send("🗑️ Forgot your nickname and anything you asked me to remember about you.")
 
+
 @bot.command()
 async def profile(ctx):
     """Shows what the bot currently remembers about you."""
     data = await asyncio.to_thread(get_profile, ctx.author.id)
     if not isinstance(data, dict):
         data = {}
-    embed = discord.Embed(title="🧠 What I remember about you", color=DEFAULT_EMBED_COLOR)
-    embed.add_field(name="Call you", value=str(data.get("nickname") or ctx.author.display_name)[:1024], inline=False)
+    nickname = str(data.get("nickname") or ctx.author.display_name)
+    interactions = int(data.get("interactions", 0) or 0)
     facts = data.get("facts") if isinstance(data.get("facts"), list) else []
+
+    embed = discord.Embed(title=f"🧠 {ctx.author.display_name}'s Memory", color=ACCENT_BRAND)
+    embed.set_author(name="PERSONAL AI PROFILE")
+    avatar = getattr(ctx.author, "display_avatar", None)
+    if avatar:
+        embed.set_thumbnail(url=avatar.url)
+    embed.add_field(name="Calls you", value=f"**{nickname[:100]}**", inline=True)
+    embed.add_field(name="Interactions", value=f"`{interactions:,}`", inline=True)
+    embed.add_field(name="Saved facts", value=f"`{len(facts)}`", inline=True)
     if facts:
-        facts_text = "\n".join(f"- {f}" for f in facts)
+        facts_text = "\n".join(f"`{i:02d}`  {f}" for i, f in enumerate(facts, 1))
         if len(facts_text) > 1024:
             facts_text = facts_text[:990].rstrip() + "\n… (list trimmed)"
-        embed.add_field(name="Remembered facts", value=facts_text, inline=False)
+        embed.add_field(name="Remembered Facts", value=facts_text, inline=False)
     else:
-        embed.add_field(name="Remembered facts", value="Nothing yet - say \"remember that ...\" to add some.", inline=False)
-    embed.set_footer(text=f"Interactions: {data.get('interactions', 0)}")
+        embed.add_field(
+            name="Remembered Facts",
+            value="-# Nothing saved yet — use `,remember <fact>` or tell me \"remember that ...\"",
+            inline=False,
+        )
+    embed.set_footer(text="Use ,forget to wipe your nickname & saved facts")
     await ctx.send(embed=embed)
+
 
 @bot.command()
 async def setchannel(ctx):
@@ -116,6 +166,7 @@ async def setchannel(ctx):
         return
     await ctx.send(f"✅ AI channel set to <#{ctx.channel.id}> for this server.")
 
+
 @bot.command()
 async def removechannel(ctx):
     if ctx.author.id != OWNER_ID:
@@ -133,6 +184,7 @@ async def removechannel(ctx):
         await ctx.send(f"❌ Couldn't save that change: {e}")
         return
     await ctx.send("✅ Channel restriction removed for this server.")
+
 
 @bot.command()
 async def block(ctx, user: discord.User):
@@ -152,12 +204,14 @@ async def block(ctx, user: discord.User):
         return
     await ctx.send(f"🚫 Blocked user `{user}` (`{user.id}`).")
 
+
 @block.error
 async def block_error(ctx, error):
     if isinstance(error, (commands.BadArgument, commands.MissingRequiredArgument)):
         await ctx.send("❌ Usage: `,block @user` or `,block <user_id>`")
     else:
         await command_usage_error(ctx, error)
+
 
 @bot.command()
 async def unblock(ctx, user: discord.User):
@@ -174,12 +228,14 @@ async def unblock(ctx, user: discord.User):
         return
     await ctx.send(f"✅ Unblocked user `{user}` (`{user.id}`).")
 
+
 @unblock.error
 async def unblock_error(ctx, error):
     if isinstance(error, (commands.BadArgument, commands.MissingRequiredArgument)):
         await ctx.send("❌ Usage: `,unblock @user` or `,unblock <user_id>`")
     else:
         await command_usage_error(ctx, error)
+
 
 @bot.command()
 async def blocklist(ctx):
@@ -188,10 +244,12 @@ async def blocklist(ctx):
     if not blocked_users:
         await ctx.send("Blocklist is empty.")
         return
-    lines = "\n".join(str(uid) for uid in sorted(blocked_users)[:100])
+    lines = "\n".join(f"• `{uid}`" for uid in sorted(blocked_users)[:100])
     if len(blocked_users) > 100:
         lines += f"\n… and {len(blocked_users) - 100} more"
-    await ctx.send(f"🚫 **Blocked users:**\n{lines[:1900]}")
+    embed = discord.Embed(title=f"🚫 Blocked Users ({len(blocked_users)})", description=lines[:3500], color=ACCENT_DANGER)
+    await ctx.send(embed=embed)
+
 
 @bot.command()
 async def remember(ctx, *, text):
@@ -208,6 +266,45 @@ async def remember(ctx, *, text):
         await ctx.send(f"Saved! I'll remember: *{action['value']}*")
     await asyncio.to_thread(save_memory, ctx.author.id, ctx.author.name, text)
 
+
+def _build_image_embed(prompt, seed, author_name):
+    encoded_prompt = quote(prompt[:900], safe="")
+    image_url = f"https://image.pollinations.ai/prompt/{encoded_prompt}?model=flux&width=1024&height=1024&nologo=true&seed={seed}"
+    embed = discord.Embed(title="🎨 AI Studio Render", description=f"> {prompt[:1200]}", color=ACCENT_BRAND)
+    embed.set_author(name=f"FLUX  •  SEED {seed}")
+    embed.set_image(url=image_url)
+    embed.set_footer(text=f"Requested by {author_name} • Click Regenerate for a new variation")
+    return embed
+
+
+class ImageResultView(LuffyPanel):
+    def __init__(self, author_id, author_name, prompt, seed):
+        self.author_id = author_id
+        self.author_name = author_name
+        self.prompt = prompt
+        self.seed = seed
+        super().__init__(timeout=180, embed=_build_image_embed(prompt, seed, author_name))
+
+    @panel_button(label="Regenerate", emoji="🎲", style=discord.ButtonStyle.primary)
+    async def regen_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if interaction.user.id != self.author_id:
+            await interaction.response.send_message("Run `,image` with your own prompt to generate variations!", ephemeral=True)
+            return
+        self.seed = random.randint(1, 9_999_999)
+        embed = _build_image_embed(self.prompt, self.seed, self.author_name)
+        self.set_embed(embed)
+        await interaction.response.edit_message(embed=embed, view=self)
+
+    async def on_timeout(self):
+        for child in self.controls:
+            child.disabled = True
+        if self.message:
+            try:
+                await self.message.edit(view=self)
+            except Exception:
+                pass
+
+
 @bot.command()
 async def image(ctx, *, prompt):
     prompt = prompt.strip()
@@ -215,32 +312,45 @@ async def image(ctx, *, prompt):
         await ctx.send("❌ Give me a prompt to generate an image: `,image <prompt>`")
         return
     try:
-        await ctx.send("🎨 Generating image...")
-        encoded_prompt = quote(prompt[:900], safe="")
-        image_url = f"https://image.pollinations.ai/prompt/{encoded_prompt}?model=flux&width=1024&height=1024&nologo=true"
-        embed = discord.Embed(title="🎨 Generated Image", description=f"Prompt: {prompt[:1900]}")
-        embed.set_image(url=image_url)
-        await ctx.send(embed=embed)
+        loading = discord.Embed(title="🎨 Rendering...", description=f"> {prompt[:500]}", color=ACCENT_INFO)
+        loading.set_author(name="FLUX IMAGE STUDIO")
+        msg = await ctx.send(embed=loading)
+        seed = random.randint(1, 9_999_999)
+        view = ImageResultView(ctx.author.id, ctx.author.display_name, prompt, seed)
+        view.message = msg
+        await msg.edit(embed=_build_image_embed(prompt, seed, ctx.author.display_name), view=view)
     except Exception as e:
         await ctx.send(f"❌ Image generation failed: {e}")
+
 
 # --- OWNER: STATS ---
 @bot.command()
 async def stats(ctx):
     if ctx.author.id != OWNER_ID:
         return
-    total_tokens = bot_stats.get("prompt_tokens", 0) + bot_stats.get("completion_tokens", 0)
-    embed = discord.Embed(title="📊 Bot Stats", color=discord.Color.blue())
-    embed.add_field(name="AI text replies", value=str(bot_stats.get("messages", 0)), inline=True)
-    embed.add_field(name="Vision (image) replies", value=str(bot_stats.get("vision_uses", 0)), inline=True)
-    embed.add_field(name="Smart-react calls", value=str(bot_stats.get("smart_react_uses", 0)), inline=True)
-    embed.add_field(name="Deep research calls", value=str(bot_stats.get("deep_uses", 0)), inline=True)
-    embed.add_field(name="Fallback model uses", value=str(bot_stats.get("fallback_uses", 0)), inline=True)
-    embed.add_field(name="Prompt tokens", value=f"{bot_stats.get('prompt_tokens', 0):,}", inline=True)
-    embed.add_field(name="Completion tokens", value=f"{bot_stats.get('completion_tokens', 0):,}", inline=True)
-    embed.add_field(name="Total tokens", value=f"{total_tokens:,}", inline=True)
+    msgs = int(bot_stats.get("messages", 0) or 0)
+    p_tok = int(bot_stats.get("prompt_tokens", 0) or 0)
+    c_tok = int(bot_stats.get("completion_tokens", 0) or 0)
+    total_tokens = p_tok + c_tok
+    avg_tok = round(total_tokens / msgs) if msgs > 0 else 0
+    uptime = format_uptime(time.time() - getattr(bot, "started_at", time.time()))
+
+    embed = discord.Embed(title="📊 Mini Luffy Telemetry", color=ACCENT_INFO)
+    embed.set_author(name=f"UPTIME {uptime.upper()}  •  {len(bot.guilds)} SERVERS")
+    embed.add_field(name="AI Replies", value=f"`{msgs:,}`", inline=True)
+    embed.add_field(name="Vision", value=f"`{bot_stats.get('vision_uses', 0):,}`", inline=True)
+    embed.add_field(name="Deep Research", value=f"`{bot_stats.get('deep_uses', 0):,}`", inline=True)
+    embed.add_field(name="Smart-React", value=f"`{bot_stats.get('smart_react_uses', 0):,}`", inline=True)
+    embed.add_field(name="Fallbacks", value=f"`{bot_stats.get('fallback_uses', 0):,}`", inline=True)
+    embed.add_field(name="Avg Tokens/Reply", value=f"`{avg_tok:,}`", inline=True)
+    embed.add_field(
+        name="Token Usage",
+        value=f"Prompt: `{p_tok:,}`  •  Completion: `{c_tok:,}`  •  Total: **`{total_tokens:,}`**",
+        inline=False,
+    )
     embed.set_footer(text="Stats persist across restarts")
     await ctx.send(embed=embed)
+
 
 @bot.command(with_app_command=False)
 async def leaveall(ctx, confirm: str = None):
@@ -275,7 +385,7 @@ async def leaveall(ctx, confirm: str = None):
         try:
             await g.leave()
             left += 1
-            await asyncio.sleep(0.5)  # be gentle on the gateway
+            await asyncio.sleep(0.5)
         except Exception as e:
             failed += 1
             print(f"Failed to leave {g.name} ({g.id}): {e}")
@@ -284,6 +394,7 @@ async def leaveall(ctx, confirm: str = None):
     if failed:
         msg += f" ⚠️ Failed to leave {failed} (check logs)."
     await ctx.send(msg)
+
 
 @leaveall.error
 async def leaveall_error(ctx, error):

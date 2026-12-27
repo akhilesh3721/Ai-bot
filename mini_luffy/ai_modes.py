@@ -1,31 +1,44 @@
+import discord
 
 from .aigate import ai_allowed_ctx, locked_text
 from .config import MODE_ADMIN_ONLY
 from .core import bot
+from .embeds import ACCENT_BRAND, ACCENT_CHILL, ACCENT_COOK
 from .modcases import has_mod_permission
 from .storage import ai_modes, get_guild_prefix, mode_key, save_ai_modes
 
 
 # --- AI MODES COMMANDS ---
-MODE_ANNOUNCE = {
+MODE_META = {
     "cook": (
-        "🔥 **COOK MODE: ON**\n"
-        "Roasting + full chaos. Mention me or reply to me and I will cook you.\n"
-        "Say `{p}normal` if you can't handle the heat, or `{p}chill` to cool off."
+        "🔥 Cook Mode: ON",
+        "Roasting + total chaos engaged. Mention or reply to me and I will cook you.\n"
+        "Switch back with `{p}normal`, or cool off with `{p}chill`.",
+        ACCENT_COOK,
+        "PERSONALITY  •  HIGH CHAOS",
     ),
     "chill": (
-        "🌿 **CHILL MODE: ON**\n"
+        "🌿 Chill Mode: ON",
         "no stress, no rush, everything's fine. mention me or reply whenever.\n"
-        "`{p}cook` if you want it spicy again, `{p}normal` to reset."
+        "`{p}cook` for spice again, `{p}normal` to reset.",
+        ACCENT_CHILL,
+        "PERSONALITY  •  RELAXED",
     ),
-    "normal": "✅ Back to **normal mode**. Same old Mini Luffy.",
+    "normal": (
+        "✅ Normal Mode",
+        "Back to classic friendly Mini Luffy — warm, helpful, and natural.",
+        ACCENT_BRAND,
+        "PERSONALITY  •  DEFAULT",
+    ),
 }
+
 
 def _ctx_prefix(ctx):
     try:
         return get_guild_prefix(ctx)
     except Exception:
         return ","
+
 
 async def _set_ai_mode(ctx, mode):
     if not ai_allowed_ctx(ctx):
@@ -50,25 +63,38 @@ async def _set_ai_mode(ctx, mode):
             ai_modes[key] = previous
         await ctx.send(f"❌ Couldn't save that AI mode: {e}")
         return
-    text = MODE_ANNOUNCE[mode].format(p=_ctx_prefix(ctx))
+    title, body, color, eyebrow = MODE_META[mode]
+    embed = discord.Embed(title=title, description=body.format(p=_ctx_prefix(ctx)), color=color)
+    embed.set_author(name=eyebrow)
     if mode != "normal":
-        text += "\n-# Applies to AI replies in this server."
-    await ctx.send(text)
+        embed.set_footer(text="Applies to AI replies in this server")
+    await ctx.send(embed=embed)
+
 
 @bot.command(name="cook")
 async def cook_cmd(ctx):
     await _set_ai_mode(ctx, "cook")
 
+
 @bot.command(name="chill")
 async def chill_cmd(ctx):
     await _set_ai_mode(ctx, "chill")
+
 
 @bot.command(name="normal")
 async def normal_cmd(ctx):
     await _set_ai_mode(ctx, "normal")
 
+
 @bot.command(name="mode")
 async def mode_cmd(ctx):
     current = ai_modes.get(mode_key(ctx.guild, ctx.author), "normal")
     p = _ctx_prefix(ctx)
-    await ctx.send(f"🎚️ AI mode: **{current}**\nSwitch with `{p}cook`, `{p}chill` or `{p}normal`.")
+    title, _, color, eyebrow = MODE_META.get(current, MODE_META["normal"])
+    embed = discord.Embed(
+        title=f"🎚️ AI Mode: {current.title()}",
+        description=f"Switch personalities with `{p}cook`, `{p}chill`, or `{p}normal`.",
+        color=color,
+    )
+    embed.set_author(name=eyebrow)
+    await ctx.send(embed=embed)

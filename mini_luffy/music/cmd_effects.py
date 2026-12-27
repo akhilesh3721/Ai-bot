@@ -1,6 +1,7 @@
 from discord.ext import commands
 
 from ..core import bot
+from .card import refresh_now_playing
 from .player import LuffyPlayer, apply_filters
 from .settings import dj_check, guild_effect, guild_pitch, guild_speed, save_music_settings
 
@@ -22,52 +23,64 @@ async def _toggle_effect(ctx, name):
         return
     save_music_settings()
     state = "ON" if guild_effect[ctx.guild.id] == name else "OFF"
-    await ctx.send(f"🎛️ {name.capitalize()} turned **{state}**.")
+    await ctx.send(f"🎛️ **{name.capitalize()}** turned **{state}**.")
+    if player.current:
+        await refresh_now_playing(player)
+
 
 @bot.command()
 @commands.guild_only()
 async def bassboost(ctx):
     await _toggle_effect(ctx, "bassboost")
 
+
 @bot.command()
 @commands.guild_only()
 async def nightcore(ctx):
     await _toggle_effect(ctx, "nightcore")
+
 
 @bot.command()
 @commands.guild_only()
 async def vaporwave(ctx):
     await _toggle_effect(ctx, "vaporwave")
 
+
 @bot.command(name="8d")
 @commands.guild_only()
 async def eightd(ctx):
     await _toggle_effect(ctx, "8d")
+
 
 @bot.command()
 @commands.guild_only()
 async def treble(ctx):
     await _toggle_effect(ctx, "treble")
 
+
 @bot.command()
 @commands.guild_only()
 async def karaoke(ctx):
     await _toggle_effect(ctx, "karaoke")
+
 
 @bot.command()
 @commands.guild_only()
 async def tremolo(ctx):
     await _toggle_effect(ctx, "tremolo")
 
+
 @bot.command()
 @commands.guild_only()
 async def vibrato(ctx):
     await _toggle_effect(ctx, "vibrato")
 
+
 @bot.command()
 @commands.guild_only()
 async def rotation(ctx):
     await _toggle_effect(ctx, "rotation")
+
 
 @bot.command()
 @commands.guild_only()
@@ -87,12 +100,15 @@ async def effectsoff(ctx):
             return
     save_music_settings()
     await ctx.send("✅ Audio effects, speed, and pitch cleared.")
+    if player and player.current:
+        await refresh_now_playing(player)
+
 
 @bot.command()
 @commands.guild_only()
 async def speed(ctx, multiplier: float = None):
     if multiplier is None:
-        await ctx.send(f"🏃 Current speed: **{guild_speed[ctx.guild.id]}x**")
+        await ctx.send(f"🏃 Current speed: **{guild_speed[ctx.guild.id]:g}x**")
         return
     if not await dj_check(ctx):
         return
@@ -109,7 +125,12 @@ async def speed(ctx, multiplier: float = None):
             save_music_settings()
             return
     save_music_settings()
-    await ctx.send(f"🏃 Speed set to **{multiplier}x**.")
+    active_fx = guild_effect[ctx.guild.id]
+    note = f"\n-# Note: **{active_fx.title()}** overrides custom speed until turned off." if active_fx in ("nightcore", "vaporwave") else ""
+    await ctx.send(f"🏃 Speed set to **{multiplier:g}x**.{note}")
+    if player and player.current:
+        await refresh_now_playing(player)
+
 
 @bot.command()
 @commands.guild_only()
@@ -132,4 +153,8 @@ async def pitch(ctx, semitones: float = None):
             save_music_settings()
             return
     save_music_settings()
-    await ctx.send(f"🎼 Pitch set to **{semitones:+.1f} semitones**.")
+    active_fx = guild_effect[ctx.guild.id]
+    note = f"\n-# Note: **{active_fx.title()}** overrides custom pitch until turned off." if active_fx in ("nightcore", "vaporwave") else ""
+    await ctx.send(f"🎼 Pitch set to **{semitones:+.1f} semitones**.{note}")
+    if player and player.current:
+        await refresh_now_playing(player)

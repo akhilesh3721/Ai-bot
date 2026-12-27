@@ -1,4 +1,4 @@
-"""Lyrics for the current song: a live-syncing card plus a paged "Full Lyrics" view.
+"""Lyrics for the current song: a live-syncing Studio card plus a paged "Full Lyrics" view.
 
 Source: LRCLIB (https://lrclib.net - free, no key, has time-synced lyrics), with lyrics.ovh as a
 plain-text fallback. Cards are Components V2 (LuffyPanel) like the rest of the bot.
@@ -13,8 +13,9 @@ import discord
 from discord.ext import commands
 
 from ..core import bot
-from ..embeds import style_embed
+from ..embeds import ACCENT_LYRICS, ACCENT_MUTED, style_embed
 from ..v2 import LuffyPanel, panel_button
+from .card import get_track_accent_rgb, progress_bar
 from .player import LuffyPlayer, format_duration
 from .romanize import SCRIPT_LABEL, detect_script, has_indic, romanize_lines
 
@@ -43,8 +44,7 @@ def clean_artist(author: str | None) -> str:
 
 
 def lookup_candidates(track) -> list[tuple[str, str]]:
-    """(artist, title) guesses, best first. YouTube titles are usually 'Artist - Song', but the
-    uploader channel is a decent artist guess for 'Song' titles, so try several."""
+    """(artist, title) guesses, best first."""
     title = clean_title(track.title)
     artist = clean_artist(getattr(track, "author", None))
     out = []
@@ -100,7 +100,7 @@ async def fetch_lyrics(candidates: list[tuple[str, str]], duration_s: int | None
     try:
         timeout = aiohttp.ClientTimeout(total=8)
         async with aiohttp.ClientSession(timeout=timeout) as session:
-            for artist, title in candidates:  # exact match endpoint first
+            for artist, title in candidates:
                 if not artist or not title:
                     continue
                 params = {"artist_name": artist, "track_name": title}
@@ -109,7 +109,7 @@ async def fetch_lyrics(candidates: list[tuple[str, str]], duration_s: int | None
                 found = _pack(await _get_json(session, f"{LRCLIB}/get", **params))
                 if found:
                     return found
-            for artist, title in candidates:  # then fuzzy search, closest duration wins
+            for artist, title in candidates:
                 query = f"{artist} {title}".strip()
                 if not query:
                     continue
@@ -121,7 +121,7 @@ async def fetch_lyrics(candidates: list[tuple[str, str]], duration_s: int | None
                         found = _pack(r)
                         if found:
                             return found
-            for artist, title in candidates:  # last resort: plain text only
+            for artist, title in candidates:
                 if artist and title:
                     url = f"{LYRICS_OVH}/{quote(artist, safe='')}/{quote(title, safe='')}"
                     data = await _get_json(session, url)
@@ -155,11 +155,10 @@ def active(found: dict) -> dict:
 
 
 def build_snippet(lyrics: dict, position_ms: int) -> str:
-    """Lines around the playback position: dim line before, **current**, then what's coming.
-    Unsynced lyrics fall back to the opening lines."""
+    """Lines around the playback position: dim line before, bold/highlighted current, then upcoming."""
     synced = [(t, l) for t, l in lyrics["synced"] if l]
     if not synced:
-        return "\n".join([l for l in lyrics["plain"].splitlines() if l.strip()][:6])
+        return "\n".join([l for l in lyrics["plain"].splitlines() if l.strip()][:8])
     idx = 0
     for i, (t, _) in enumerate(synced):
         if t <= position_ms:
@@ -169,7 +168,7 @@ def build_snippet(lyrics: dict, position_ms: int) -> str:
     out = []
     if idx > 0:
         out.append(f"-# {synced[idx - 1][1]}")
-    out.append(f"## {synced[idx][1]}" if position_ms >= synced[0][0] else f"**{synced[idx][1]}**")
+    out.append(f"## ▸ {synced[idx][1]}" if position_ms >= synced[0][0] else f"**{synced[idx][1]}**")
     out += [l for _, l in synced[idx + 1 : idx + 4]]
     if idx + 4 < len(synced):
         out.append(f"-# {synced[idx + 4][1]}")
@@ -179,7 +178,7 @@ def build_snippet(lyrics: dict, position_ms: int) -> str:
 def paginate(text: str, limit: int = PAGE_CHARS) -> list[str]:
     pages, cur = [], ""
     for block in text.replace("\r\n", "\n").split("\n\n"):
-        while len(block) > limit:  # a stanza with no blank lines and a huge size
+        while len(block) > limit:
             if cur:
                 pages.append(cur.strip())
                 cur = ""
@@ -194,22 +193,39 @@ def paginate(text: str, limit: int = PAGE_CHARS) -> list[str]:
     return pages or ["*(empty)*"]
 
 
+def _lyrics_header_meta(shown_artist, duration_ms, position_ms, live):
+    bits = []
+    if shown_artist:
+        bits.append(shown_artist[:80])
+    if duration_ms:
+        if live:
+            pos_str = format_duration(position_ms) if position_ms else "0:00"
+            bits.append(f"`{progress_bar(position_ms, duration_ms, size=10)}` `{pos_str} / {format_duration(duration_ms)}`")
+        else:
+            bits.append(f"`{format_duration(duration_ms)}`")
+    return "  •  ".join(bits)
+
+
 class LyricsPager(LuffyPanel):
     """Ephemeral Prev/Next pager for the full lyrics (only the clicker sees it)."""
 
-    def __init__(self, title: str, pages: list[str]):
+    def __init__(self, title: str, pages: list[str], color=None):
         super().__init__(timeout=600)
         self.title, self.pages, self.i = title, pages, 0
+        self.color = color or ACCENT_LYRICS
         self._sync()
 
     def _sync(self):
-        prev_btn, next_btn = self.controls[0], self.controls[1]
-        prev_btn.disabled = self.i == 0
-        next_btn.disabled = self.i >= len(self.pages) - 1
+        prev_btn = self.control_by_name("prev")
+        next_btn = self.control_by_name("next")
+        if prev_btn is not None:
+            prev_btn.disabled = self.i == 0
+        if next_btn is not None:
+            next_btn.disabled = self.i >= len(self.pages) - 1
 
     def embed(self):
-        e = discord.Embed(title=self.title[:200], description=self.pages[self.i], color=discord.Color.blurple())
-        e.set_footer(text=f"Page {self.i + 1}/{len(self.pages)}")
+        e = discord.Embed(title=self.title[:200], description=self.pages[self.i], color=self.color)
+        e.set_author(name=f"FULL LYRICS  •  PAGE {self.i + 1}/{len(self.pages)}")
         return style_embed(e)
 
     async def _turn(self, interaction, step):
@@ -237,34 +253,47 @@ class LyricsPager(LuffyPanel):
 
 class FullLyricsView(LuffyPanel):
     """Controls under the lyric card: Full Lyrics (private pager) and, for Indic-script songs, a
-    Romanized/Original toggle that also switches the live card."""
+    Romanized/Original toggle that also switches the live card. Uses safe control_by_name lookup."""
 
-    def __init__(self, title, found, embed, player=None, track=None, live=False):
+    def __init__(self, title, found, embed, player=None, track=None, live=False, shown_artist=None, duration_ms=None):
         super().__init__(timeout=3600)
         self.title, self.found, self.embed = title, found, embed
         self.player, self.track, self.live = player, track, live
-        if not found.get("roman"):
-            self.controls.pop()  # nothing to toggle: drop the button
+        self.shown_artist, self.duration_ms = shown_artist, duration_ms
+        self.ended = False
+        toggle_btn = self.control_by_name("toggle")
+        if not found.get("roman") and toggle_btn is not None:
+            self.controls.remove(toggle_btn)
         else:
             self._relabel()
 
     def _relabel(self):
-        toggle = self.controls[1]
-        toggle.label = f"Show {self.found['label']}" if self.found["mode"] == "orig" else "Show original"
+        toggle_btn = self.control_by_name("toggle")
+        if toggle_btn is not None and toggle_btn in self.controls:
+            toggle_btn.label = f"Show {self.found['label']}" if self.found.get("mode") == "orig" else "Show original"
 
     def footer(self):
         bits = []
         if self.found.get("mode") == "roman":
             bits.append(f"{self.found['label']} (romanized)")
-        if self.live:
-            bits.append("🔴 Live")
+        if self.ended:
+            bits.append("■ Lyrics ended")
+        elif self.live:
+            bits.append("🔴 Live synced")
         elif not self.found["synced"]:
             bits.append("Unsynced lyrics")
-        return " • ".join(bits)
+        return "  •  ".join(bits)
 
-    @panel_button(label="Full Lyrics", emoji="📜", style=discord.ButtonStyle.secondary)
+    def _apply_footer(self):
+        text = self.footer()
+        if text:
+            self.embed.set_footer(text=text)
+        else:
+            self.embed.remove_footer()
+
+    @panel_button(label="Full Lyrics", emoji="📜", style=discord.ButtonStyle.primary)
     async def full(self, interaction: discord.Interaction, button: discord.ui.Button):
-        pager = LyricsPager(self.title, paginate(active(self.found)["plain"]))
+        pager = LyricsPager(self.title, paginate(active(self.found)["plain"]), color=self.embed.color)
         try:
             await interaction.response.send_message(embed=pager.embed(), view=pager, ephemeral=True)
         except Exception as e:
@@ -286,9 +315,12 @@ class FullLyricsView(LuffyPanel):
             return
         self.found["mode"] = "orig" if self.found.get("mode") == "roman" else "roman"
         self._relabel()
-        playing = self.player is not None and self.track is not None and self.player.current is self.track
-        self.embed.description = build_snippet(active(self.found), self.player.position if playing else 0)[:3000]
-        self.embed.set_footer(text=self.footer() or " ")
+        playing = self.player is not None and self.track is not None and getattr(self.player, "current", None) is self.track
+        pos = getattr(self.player, "position", 0) if playing else 0
+        meta = _lyrics_header_meta(self.shown_artist, self.duration_ms, pos, self.live and not self.ended)
+        snippet = build_snippet(active(self.found), pos)
+        self.embed.description = (f"-# {meta}\n\n{snippet}" if meta else snippet)[:3000]
+        self._apply_footer()
         try:
             await interaction.response.edit_message(embed=self.embed, view=self)
         except Exception:
@@ -307,7 +339,7 @@ class FullLyricsView(LuffyPanel):
                 pass
 
 
-live_tasks: dict[int, asyncio.Task] = {}  # guild_id -> running live-lyrics updater
+live_tasks: dict[int, asyncio.Task] = {}
 
 
 def stop_live(guild_id: int):
@@ -317,8 +349,7 @@ def stop_live(guild_id: int):
 
 
 def start_live(guild_id, player, track, message, embed, lyrics_data, view):
-    """Re-renders the snippet as the song plays. Ends when the track changes, the bot leaves voice,
-    the message is deleted, or edits keep failing. Skips edits while paused or when nothing moved."""
+    """Re-renders the snippet + progress bar as the song plays. Keeps Full Lyrics usable after track end."""
     stop_live(guild_id)
 
     async def _run():
@@ -326,17 +357,20 @@ def start_live(guild_id, player, track, message, embed, lyrics_data, view):
         try:
             while True:
                 await asyncio.sleep(LIVE_INTERVAL)
-                if player.current is not track or not player.connected:
+                if getattr(player, "current", None) is not track or not getattr(player, "connected", False):
                     break
-                if player.paused:
+                if getattr(player, "paused", False):
                     continue
-                text = build_snippet(active(lyrics_data), player.position)[:3000]
-                if text == last:
+                pos = getattr(player, "position", 0)
+                snippet = build_snippet(active(lyrics_data), pos)
+                meta = _lyrics_header_meta(view.shown_artist, view.duration_ms, pos, True)
+                body = (f"-# {meta}\n\n{snippet}" if meta else snippet)[:3000]
+                if body == last:
                     continue
-                embed.description = text
+                embed.description = body
                 try:
                     await message.edit(embed=embed, view=view)
-                    last, failures = text, 0
+                    last, failures = body, 0
                 except discord.NotFound:
                     return
                 except Exception as e:
@@ -345,16 +379,12 @@ def start_live(guild_id, player, track, message, embed, lyrics_data, view):
                     if failures >= 3:
                         return
         finally:
-            # Called on track end, stop, or cancellation. Always disable the old controls so
-            # a stale live view can't be clicked after the lyrics session is over.
-            for child in getattr(view, "controls", []):
-                child.disabled = True
+            view.ended = True
+            view.live = False
+            embed.color = ACCENT_MUTED
+            embed.set_author(name="LYRICS ENDED")
+            view._apply_footer()
             try:
-                view.stop()
-            except Exception:
-                pass
-            try:  # song over: freeze the card
-                embed.set_footer(text="Lyrics ended")
                 await message.edit(embed=embed, view=view)
             except Exception:
                 pass
@@ -369,19 +399,26 @@ def start_live(guild_id, player, track, message, embed, lyrics_data, view):
     task.add_done_callback(_done)
 
 
-@bot.command(aliases=["ly", "lyric"])
-@commands.guild_only()
-async def lyrics(ctx, *, query: str = None):
-    player: LuffyPlayer = ctx.voice_client
+async def _send_lyrics(target, query: str = None, *, ephemeral: bool = False):
+    is_inter = isinstance(target, discord.Interaction)
+    guild = target.guild
+    player: LuffyPlayer = getattr(guild, "voice_client", None) if guild else None
     track = player.current if player else None
     query = query.strip() if isinstance(query, str) else None
+
+    async def send_msg(content=None, *, embed=None, view=None):
+        if is_inter:
+            if target.response.is_done():
+                return await target.followup.send(content=content, embed=embed, view=view, ephemeral=ephemeral)
+            return await target.response.send_message(content=content, embed=embed, view=view, ephemeral=ephemeral)
+        return await target.send(content=content, embed=embed, view=view)
 
     if query:
         artist, sep, title = query.partition(" - ")
         if not sep:
             artist, title = "", query
         if not title.strip():
-            await ctx.send("❌ Give me a song name: `,lyrics <song>` or `,lyrics <artist - song>`.")
+            await send_msg("❌ Give me a song name: `,lyrics <song>` or `,lyrics <artist - song>`.")
             return
         candidates = [(artist.strip(), title.strip())]
         if artist and sep:
@@ -398,41 +435,61 @@ async def lyrics(ctx, *, query: str = None):
         shown_duration = track.length
         live_track = track
     else:
-        await ctx.send("❌ Nothing is playing. Use `,lyrics <artist - song>` to look one up.")
+        await send_msg("❌ Nothing is playing. Use `,lyrics <artist - song>` to look one up.")
         return
 
-    async with ctx.typing():
-        found = await fetch_lyrics(candidates, duration_s)
-        if found:
-            try:
-                await add_romanized(found)
-            except Exception as e:
-                print(f"[Music] lyric romanization failed: {e!r}")
-                found["mode"] = "orig"
+    found = await fetch_lyrics(candidates, duration_s)
+    if found:
+        try:
+            await add_romanized(found)
+        except Exception as e:
+            print(f"[Music] lyric romanization failed: {e!r}")
+            found["mode"] = "orig"
     if not found:
-        await ctx.send(f"❌ Couldn't find lyrics for **{heading[:80]}**. Try `,lyrics <artist - song>`.")
+        await send_msg(f"❌ Couldn't find lyrics for **{heading[:80]}**. Try `,lyrics <artist - song>`.")
         return
 
-    # The song may have moved on while we were fetching - re-read the position and make sure it's still current.
     if live_track is not None:
         if player.current is not live_track:
-            await ctx.send("⏭️ The song changed while I was looking that up - run `,lyrics` again.")
+            await send_msg("⏭️ The song changed while I was looking that up — try again.")
             return
         position_ms = player.position
 
-    embed = discord.Embed(title=heading[:200], color=discord.Color.blurple())
-    if shown_artist:
-        embed.add_field(name="Artist", value=shown_artist[:200], inline=True)
-    if shown_duration:
-        embed.add_field(name="Duration", value=format_duration(shown_duration), inline=True)
-    embed.description = build_snippet(active(found), position_ms)[:3000]
+    is_live = live_track is not None and bool(found["synced"]) and not ephemeral
+    accent = discord.Color.from_rgb(*get_track_accent_rgb(live_track)) if live_track else ACCENT_LYRICS
+    embed = discord.Embed(title=heading[:200], color=accent)
+    embed.set_author(name="LIVE LYRICS" if is_live else "LYRICS")
+    meta = _lyrics_header_meta(shown_artist, shown_duration, position_ms, is_live)
+    snippet = build_snippet(active(found), position_ms)
+    embed.description = (f"-# {meta}\n\n{snippet}" if meta else snippet)[:3000]
     if art:
         embed.set_thumbnail(url=art)
-    is_live = live_track is not None and bool(found["synced"])
-    view = FullLyricsView(heading, found, embed, player if live_track else None, live_track, is_live)
-    footer = view.footer()
-    if footer:
-        embed.set_footer(text=footer)
-    view.message = await ctx.send(embed=embed, view=view)
-    if is_live:
-        start_live(ctx.guild.id, player, live_track, view.message, embed, found, view)
+
+    view = FullLyricsView(
+        heading,
+        found,
+        embed,
+        player if live_track else None,
+        live_track,
+        is_live,
+        shown_artist=shown_artist,
+        duration_ms=shown_duration,
+    )
+    view._apply_footer()
+    msg = await send_msg(embed=embed, view=view)
+    view.message = msg
+    if is_live and msg is not None:
+        start_live(guild.id, player, live_track, msg, embed, found, view)
+
+
+async def send_lyrics_for_interaction(interaction: discord.Interaction):
+    """Entry point for the 'Lyrics' button on the Now Playing deck."""
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    await _send_lyrics(interaction, ephemeral=True)
+
+
+@bot.command(aliases=["ly", "lyric"])
+@commands.guild_only()
+async def lyrics(ctx, *, query: str = None):
+    async with ctx.typing():
+        await _send_lyrics(ctx, query=query, ephemeral=False)

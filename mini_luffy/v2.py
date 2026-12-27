@@ -7,7 +7,7 @@ from .embeds import DEFAULT_EMBED_COLOR, EMBED_BRAND, EMBED_FOOTER, style_embed,
 # Every card the bot sends is a Components V2 Container (requires discord.py 2.6+).
 # Command code can keep building a discord.Embed as a description object and passing
 # it to ctx.send / interaction.response.send_message / message.edit / etc. - the
-# patches further down convert it into a LayoutView + Container before it is sent.
+# patches in ui_patch.py convert it into a LayoutView + Container before it is sent.
 # Interactive cards use LuffyPanel (a LayoutView) with the buttons/selects placed
 # inside the same Container.
 
@@ -19,6 +19,7 @@ if not hasattr(discord.ui, "LayoutView") or not hasattr(discord.ui, "Container")
 MISSING = discord.utils.MISSING
 NO_MENTIONS = discord.AllowedMentions.none()
 V2_TEXT_BUDGET = 3800  # Discord caps the combined text of one V2 message at 4000 characters
+MAX_INLINE_PER_LINE = 3
 
 
 def _present(value):
@@ -32,14 +33,52 @@ def _trim(text, limit):
     return text if len(text) <= limit else text[: max(0, limit - 1)] + "…"
 
 
-def embed_to_components(embed):
-    """Convert a discord.Embed description into a list of Container children."""
+def _escape_link_label(label):
+    return str(label or "").replace("[", "(").replace("]", ")")
+
+
+def _format_fields_block(fields):
+    """Render embed fields compactly: pair consecutive inline fields onto one crisp dot-separated
+    line (up to 3 per line) and keep full-width fields clean and scannable."""
+    blocks = []
+    inline_run = []
+
+    def flush_inline():
+        if not inline_run:
+            return
+        for i in range(0, len(inline_run), MAX_INLINE_PER_LINE):
+            chunk = inline_run[i : i + MAX_INLINE_PER_LINE]
+            blocks.append("  •  ".join(f"**{name}:** {value}" for name, value in chunk))
+        inline_run.clear()
+
+    for field in fields:
+        name = str(field.name or "").strip() or "\u200b"
+        value = str(field.value or "").strip() or "\u200b"
+        if field.inline:
+            inline_run.append((name, value))
+        else:
+            flush_inline()
+            blocks.append(f"**{name}**\n{value}")
+    flush_inline()
+    return "\n\n".join(blocks)
+
+
+def embed_to_components(embed, _state=None):
+    """Convert a discord.Embed description into a list of Container children.
+
+    `_state` carries the shared remaining character budget across multi-container
+    messages so Discord's 4000-char V2 limit is never exceeded."""
     style_embed(embed)
     items = []
-    state = {"left": V2_TEXT_BUDGET}
+    state = _state if _state is not None else {"left": V2_TEXT_BUDGET}
 
     def text(value):
+        value = str(value or "")
+        if not value.strip():
+            return ""
         value = _trim(value, state["left"])
+        if not value.strip():
+            return ""
         state["left"] -= len(value)
         return value
 
@@ -47,38 +86,43 @@ def embed_to_components(embed):
     if embed.author.name and embed.author.name != EMBED_BRAND:
         head.append(f"-# {embed.author.name}")
     if embed.title:
-        title = f"[{embed.title}]({embed.url})" if embed.url else embed.title
-        head.append(f"## {title}")
-    if embed.description:
+        title_str = str(embed.title)
+        if embed.url:
+            title = f"[{_escape_link_label(title_str)}]({embed.url})"
+        else:
+            title = title_str
+        # Don't double-prefix markdown headings if a caller already supplied one.
+        if title.lstrip().startswith(("# ", "## ", "### ")):
+            head.append(title)
+        else:
+            head.append(f"## {title}")
+    if embed.description and str(embed.description).strip():
         head.append(str(embed.description))
     main = text("\n".join(head))
 
     thumb = embed.thumbnail.url if embed.thumbnail else None
+    thumb_used = False
     if main:
         if thumb:
             items.append(
                 discord.ui.Section(discord.ui.TextDisplay(main), accessory=discord.ui.Thumbnail(thumb))
             )
+            thumb_used = True
         else:
             items.append(discord.ui.TextDisplay(main))
 
     if embed.fields:
-        blocks = []
-        previous_inline = False
-        for field in embed.fields:
-            if field.inline:
-                block = f"**{field.name}:** {field.value}"
-            else:
-                block = f"**{field.name}**\n{field.value}"
-            if blocks:
-                blocks.append("\n" if (field.inline and previous_inline) else "\n\n")
-            blocks.append(block)
-            previous_inline = field.inline
-        body = text("".join(blocks))
+        body = text(_format_fields_block(embed.fields))
         if body:
             if items:
                 items.append(discord.ui.Separator(visible=True))
-            items.append(discord.ui.TextDisplay(body))
+            if thumb and not thumb_used:
+                items.append(
+                    discord.ui.Section(discord.ui.TextDisplay(body), accessory=discord.ui.Thumbnail(thumb))
+                )
+                thumb_used = True
+            else:
+                items.append(discord.ui.TextDisplay(body))
 
     image_url = embed.image.url if embed.image else None
     if image_url:
@@ -88,20 +132,24 @@ def embed_to_components(embed):
             items.append(gallery)
         except Exception as exc:  # pragma: no cover - depends on discord.py version
             print(f"MediaGallery unavailable, falling back to a link: {exc}")
-            items.append(discord.ui.TextDisplay(text(image_url) or "image"))
+            fallback = text(image_url)
+            if fallback:
+                items.append(discord.ui.TextDisplay(fallback))
 
     footer = embed.footer.text if embed.footer else None
-    if footer == EMBED_FOOTER:
+    if footer:
+        footer = footer.strip()
+    if footer == EMBED_FOOTER or not footer:
         footer = None
-    elif footer and footer.endswith(f" • {EMBED_BRAND}"):
-        footer = footer[: -len(f" • {EMBED_BRAND}")]
+    elif footer.endswith(f" • {EMBED_BRAND}"):
+        footer = footer[: -len(f" • {EMBED_BRAND}")].strip() or None
     if embed.timestamp:
         stamp = f"<t:{int(embed.timestamp.timestamp())}:f>"
         footer = f"{footer} • {stamp}" if footer else stamp
     if footer:
-        footer = text(f"-# {footer}")
-        if footer:
-            items.append(discord.ui.TextDisplay(footer))
+        footer_line = text(f"-# {footer}")
+        if footer_line:
+            items.append(discord.ui.TextDisplay(footer_line))
 
     if not items:
         items.append(discord.ui.TextDisplay("\u200b" if state["left"] <= 0 else "*(empty)*"))
@@ -133,6 +181,7 @@ class LuffyPanel(discord.ui.LayoutView):
     - Subclass it and use @panel_button(...) exactly like @discord.ui.button.
     - Use self.add_item(Button/Select) for dynamically-created controls.
     - Use self.controls (instead of the old View.children) to loop over buttons/selects.
+    - Use self.control_by_name(name) to access a @panel_button by method name safely.
     - Pass embed=... to the constructor, or just send/edit with embed=...; the send/edit
       patches call set_embeds() for you.
     """
@@ -147,6 +196,7 @@ class LuffyPanel(discord.ui.LayoutView):
 
     def __init__(self, *, timeout=180.0, embed=None, embeds=None):
         self.controls = []  # set before the base __init__ so add_item() is safe during setup
+        self._controls_by_name = {}
         super().__init__(timeout=timeout)
         self._panel_embeds = list(embeds or ([embed] if embed is not None else []))
         self.message = None
@@ -161,6 +211,11 @@ class LuffyPanel(discord.ui.LayoutView):
             button = discord.ui.Button(**kwargs)
             button.callback = self._bind_callback(func, button)
             self.controls.append(button)
+            self._controls_by_name[name] = button
+
+    def control_by_name(self, name):
+        """Safely retrieve a @panel_button control by its handler method name."""
+        return self._controls_by_name.get(name)
 
     def _bind_callback(self, func, button):
         async def _callback(interaction):
@@ -206,8 +261,8 @@ class LuffyPanel(discord.ui.LayoutView):
         pack(loose, rows)
         return rows
 
-    def _embed_parts(self, embed):
-        return embed_to_components(embed)
+    def _embed_parts(self, embed, _state=None):
+        return embed_to_components(embed, _state=_state)
 
     def render(self):
         """Rebuild the Container(s) from the current embed(s) and control states."""
@@ -217,29 +272,31 @@ class LuffyPanel(discord.ui.LayoutView):
         embeds = self._panel_embeds or [discord.Embed(description="\u200b")]
         rows = self._control_rows()
         split = bool(getattr(self, "split_containers", False)) and len(embeds) > 1
+        shared_state = {"left": V2_TEXT_BUDGET}
 
         if not split:
             container = discord.ui.Container(accent_colour=_accent_for(embeds))
             for index, embed in enumerate(embeds):
                 if index:
                     container.add_item(discord.ui.Separator(visible=True))
-                for part in self._embed_parts(embed):
+                for part in self._embed_parts(embed, _state=shared_state):
                     container.add_item(part)
             if rows:
                 container.add_item(discord.ui.Separator(visible=False))
                 self._add_control_rows(container, rows)
             super().add_item(container)
         else:
+            last_container = None
             for embed in embeds:
                 container = discord.ui.Container(accent_colour=_accent_for([embed]))
-                for part in self._embed_parts(embed):
+                for part in self._embed_parts(embed, _state=shared_state):
                     container.add_item(part)
                 super().add_item(container)
-            if rows:
+                last_container = container
+            if rows and last_container is not None:
                 # Controls stay attached to the final (Controls) card.
-                target = container
-                target.add_item(discord.ui.Separator(visible=False))
-                self._add_control_rows(target, rows)
+                last_container.add_item(discord.ui.Separator(visible=False))
+                self._add_control_rows(last_container, rows)
         return self
 
     @staticmethod

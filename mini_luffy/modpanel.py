@@ -69,6 +69,22 @@ class ModerationReasonModal(discord.ui.Modal):
                     pass
             return
 
+        if self.action == "Note":
+            if not has_mod_permission(interaction.user, ["manage_messages"]):
+                await fail("❌ You need Manage Messages to add notes.")
+                return
+            case = add_case(guild.id, "note", interaction.user.id, target.id, reason)
+            result = build_case_result_embed(case, "Note", interaction.user, target)
+            await post_mod_log_to_guild(guild, interaction.user, case, "Note")
+            try:
+                await interaction.edit_original_response(embed=result)
+            except Exception:
+                try:
+                    await interaction.followup.send(embed=result, ephemeral=True)
+                except Exception:
+                    pass
+            return
+
         if not has_mod_permission(interaction.user, ["moderate_members"]):
             await fail("❌ You need Timeout Members to timeout members.")
             return
@@ -147,6 +163,13 @@ class ModerationPanelView(LuffyPanel):
             return
         await interaction.response.send_modal(ModerationReasonModal(self, "Warn"))
 
+    @panel_button(label="Note", emoji="📝", style=discord.ButtonStyle.secondary, row=0)
+    async def note_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not has_mod_permission(interaction.user, ["manage_messages"]):
+            await interaction.response.send_message("❌ You need Manage Messages to add notes.", ephemeral=True)
+            return
+        await interaction.response.send_modal(ModerationReasonModal(self, "Note"))
+
     @panel_button(label="Timeout 10m", emoji="⏰", style=discord.ButtonStyle.primary, row=0)
     async def timeout_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not has_mod_permission(interaction.user, ["moderate_members"]):
@@ -193,38 +216,49 @@ class ModerationPanelView(LuffyPanel):
 
 
 def build_moderation_panel_embed(guild, member):
+    from .embeds import ACCENT_DANGER, ACCENT_SUCCESS, ACCENT_WARN
     cases = member_cases(guild.id, member.id)
     warnings = [case for case in cases if case.get("type") == "warn" and not case.get("removed")]
-    timeout_text = "No active timeout"
+    timed_out = False
+    timeout_text = "None"
     if getattr(member, "timed_out_until", None):
         remaining = member.timed_out_until - discord.utils.utcnow()
         if remaining.total_seconds() > 0:
+            timed_out = True
             timeout_text = f"Until <t:{int(member.timed_out_until.timestamp())}:R>"
 
+    if timed_out or len(warnings) >= 3:
+        status_label, color = "● HIGH RISK / ACTIONED", ACCENT_DANGER
+    elif len(warnings) >= 1:
+        status_label, color = "● WATCHLIST", ACCENT_WARN
+    else:
+        status_label, color = "● CLEAN RECORD", ACCENT_SUCCESS
+
+    created_at = getattr(member, "created_at", None)
+    new_account = False
+    if created_at is not None:
+        new_account = (discord.utils.utcnow() - created_at).days < 14
+    joined_at = getattr(member, "joined_at", None)
+
+    desc_lines = [f"{member.mention}  •  `{member.id}`"]
+    if new_account:
+        desc_lines.append("🆕 *Account is less than 14 days old*")
+
     embed = discord.Embed(
-        title=f"🛡️ Moderation Panel • {member.display_name}"[:256],
-        description=f"{member.mention}\nUse the buttons below for quick, permission-checked actions."[:4096],
-        color=discord.Color.blurple(),
+        title=f"🛡️ {member.display_name}"[:256],
+        description="\n".join(desc_lines)[:4096],
+        color=color,
     )
+    embed.set_author(name=f"MODERATION PANEL  •  {status_label}")
     avatar = getattr(member, "display_avatar", None)
     if avatar:
         embed.set_thumbnail(url=avatar.url)
-    embed.add_field(name="Warnings", value=str(len(warnings)), inline=True)
-    embed.add_field(name="Total cases", value=str(len(cases)), inline=True)
+    embed.add_field(name="Active Warns", value=f"`{len(warnings)}`", inline=True)
+    embed.add_field(name="Total Cases", value=f"`{len(cases)}`", inline=True)
     embed.add_field(name="Timeout", value=timeout_text, inline=True)
-    joined_at = getattr(member, "joined_at", None)
-    embed.add_field(
-        name="Joined",
-        value=discord.utils.format_dt(joined_at, "R") if joined_at else "Unknown",
-        inline=True,
-    )
-    created_at = getattr(member, "created_at", None)
-    embed.add_field(
-        name="Account",
-        value=discord.utils.format_dt(created_at, "R") if created_at else "Unknown",
-        inline=True,
-    )
-    embed.add_field(name="User ID", value=f"`{member.id}`", inline=True)
+    embed.add_field(name="Joined", value=discord.utils.format_dt(joined_at, "R") if joined_at else "Unknown", inline=True)
+    embed.add_field(name="Created", value=discord.utils.format_dt(created_at, "R") if created_at else "Unknown", inline=True)
+    embed.set_footer(text="Permission-checked quick actions • Logged automatically")
     return style_embed(embed)
 
 

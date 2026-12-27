@@ -304,4 +304,38 @@ async def apply_filters(player: LuffyPlayer):
 
     await player.set_filters(filters)
 
-CARD_WIDTH, CARD_HEIGHT = 800, 240
+
+def source_label(track):
+    """Human-readable source badge for a track (YouTube, SoundCloud, Spotify, Live, etc.)."""
+    if bool(getattr(track, "is_stream", False)):
+        return "Live Stream"
+    source = str(getattr(track, "source", "") or "").lower()
+    uri = str(getattr(track, "uri", "") or "").lower()
+    if "spotify" in source or "open.spotify.com" in uri:
+        return "Spotify"
+    if "soundcloud" in source or "soundcloud.com" in uri:
+        return "SoundCloud"
+    if "youtube" in source or "youtu.be" in uri or "youtube.com" in uri:
+        return "YouTube"
+    if "deezer" in source or "deezer.com" in uri:
+        return "Deezer"
+    if "bandcamp" in source or "bandcamp.com" in uri:
+        return "Bandcamp"
+    return source.capitalize() if source else "Audio"
+
+
+def queue_duration_ms(player):
+    """Total duration in ms of upcoming queued tracks (excluding live streams)."""
+    total = 0
+    for track in getattr(player, "queue", ()) or ():
+        if getattr(track, "is_stream", False):
+            continue
+        try:
+            total += max(0, int(getattr(track, "length", 0) or 0))
+        except (TypeError, ValueError):
+            continue
+    return total
+
+
+CARD_WIDTH, CARD_HEIGHT = 900, 280
+

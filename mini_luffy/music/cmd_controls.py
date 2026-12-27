@@ -4,14 +4,38 @@ from discord.ext import commands
 
 from ..config import EMOJI
 from ..core import bot
-from .card import cancel_now_playing_updates, disable_now_playing, schedule_now_playing_updates, send_now_playing
+from ..embeds import ACCENT_INFO, ACCENT_MUTED, meter_bar
+from .card import (
+    cancel_now_playing_updates,
+    clean_author,
+    disable_now_playing,
+    get_track_accent_rgb,
+    progress_bar,
+    refresh_now_playing,
+    schedule_now_playing_updates,
+    send_now_playing,
+    track_link,
+)
 from .player import (
     LuffyPlayer,
     VOICE_STATUS_IDLE,
     cancel_idle_disconnect,
+    format_duration,
+    queue_duration_ms,
+    source_label,
     update_voice_status,
 )
-from .settings import autoplay_enabled, dj_check, dj_roles, fairplay_enabled, guild_effect, guild_pitch, guild_speed, persistent_247, save_music_settings
+from .settings import (
+    autoplay_enabled,
+    dj_check,
+    dj_roles,
+    fairplay_enabled,
+    guild_effect,
+    guild_pitch,
+    guild_speed,
+    persistent_247,
+    save_music_settings,
+)
 
 
 def _clip(value, limit):
@@ -35,6 +59,7 @@ async def skip(ctx):
         return
     await ctx.send("⏭️ Skipped.")
 
+
 @bot.command()
 @commands.guild_only()
 async def pause(ctx):
@@ -51,6 +76,9 @@ async def pause(ctx):
         return
     cancel_now_playing_updates(ctx.guild.id)
     await ctx.send("⏸️ Paused.")
+    if player.current:
+        await refresh_now_playing(player)
+
 
 @bot.command()
 @commands.guild_only()
@@ -68,7 +96,9 @@ async def resume(ctx):
         return
     if player.current:
         schedule_now_playing_updates(player)
+        await refresh_now_playing(player)
     await ctx.send("▶️ Resumed.")
+
 
 @bot.command(aliases=["disconnect", "dc"])
 @commands.guild_only()
@@ -101,8 +131,9 @@ async def leave(ctx):
     persistent_247[ctx.guild.id] = False
     save_music_settings()
     cancel_now_playing_updates(ctx.guild.id)
-    await disable_now_playing(ctx.guild.id)
+    await disable_now_playing(ctx.guild.id, ended_label="DISCONNECTED", player=player)
     await ctx.send(f"{EMOJI['openeddooraperture']} Left the voice channel.")
+
 
 @bot.command(aliases=["np"])
 @commands.guild_only()
@@ -114,6 +145,7 @@ async def nowplaying(ctx):
     player.home = ctx.channel
     await send_now_playing(player, player.current)
 
+
 @bot.command()
 @commands.guild_only()
 async def loop(ctx):
@@ -123,13 +155,19 @@ async def loop(ctx):
     if player is None:
         await ctx.send("❌ Not connected to voice.")
         return
-    if player.queue.mode == wavelink.QueueMode.loop:
+    if player.queue.mode == wavelink.QueueMode.normal:
+        player.queue.mode = wavelink.QueueMode.loop
+        state = "Track Loop"
+    elif player.queue.mode == wavelink.QueueMode.loop:
+        player.queue.mode = wavelink.QueueMode.loop_all
+        state = "Queue Loop"
+    else:
         player.queue.mode = wavelink.QueueMode.normal
         state = "OFF"
-    else:
-        player.queue.mode = wavelink.QueueMode.loop
-        state = "ON"
-    await ctx.send(f"🔁 Loop turned **{state}**.")
+    await ctx.send(f"🔁 Loop mode set to **{state}**.")
+    if player.current:
+        await refresh_now_playing(player)
+
 
 @bot.command()
 @commands.guild_only()
@@ -146,6 +184,9 @@ async def shuffle(ctx):
             return
         player.queue.shuffle()
     await ctx.send("🔀 Queue shuffled.")
+    if player.current:
+        await refresh_now_playing(player)
+
 
 @bot.command(name="queue", aliases=["q"])
 @commands.guild_only()
@@ -184,6 +225,8 @@ async def clearupcoming(ctx):
     save_music_settings()
     if cleared:
         await ctx.send(f"🧹 Cleared **{cleared}** upcoming track(s). The current track is still playing.")
+        if player.current:
+            await refresh_now_playing(player)
     else:
         await ctx.send("🧹 The upcoming queue was already empty.")
 
@@ -193,8 +236,9 @@ async def clearupcoming(ctx):
 async def volume(ctx, level: int = None):
     player: LuffyPlayer = ctx.voice_client
     if level is None:
-        current = player.volume if player else 100
-        await ctx.send(f"🔊 Current volume: **{current}%**")
+        current = int(player.volume) if player else 100
+        bar = meter_bar(current, 100, width=12, filled="▰", empty="▱")
+        await ctx.send(f"🔊 Volume: `{bar}` **{current}%**")
         return
     if not await dj_check(ctx):
         return
@@ -209,7 +253,11 @@ async def volume(ctx, level: int = None):
     except Exception as e:
         await ctx.send(f"❌ Couldn't set volume: {e}")
         return
-    await ctx.send(f"🔊 Volume set to **{level}%**.")
+    bar = meter_bar(level, 100, width=12, filled="▰", empty="▱")
+    await ctx.send(f"🔊 Volume set to `{bar}` **{level}%**")
+    if player.current:
+        await refresh_now_playing(player)
+
 
 @bot.command(aliases=["clearqueue"])
 @commands.guild_only()
@@ -235,8 +283,9 @@ async def stop(ctx):
         await ctx.send(f"❌ Couldn't stop playback: {e}")
         return
     cancel_now_playing_updates(ctx.guild.id)
-    await disable_now_playing(ctx.guild.id)
+    await disable_now_playing(ctx.guild.id, ended_label="STOPPED", player=player)
     await ctx.send("⏹️ Stopped and cleared the queue.")
+
 
 @bot.command()
 @commands.guild_only()
@@ -256,28 +305,60 @@ async def autoplay(ctx):
         autoplay_enabled[ctx.guild.id] = True
         state = "ON"
     save_music_settings()
-    await ctx.send(f"🔁 Autoplay turned **{state}** - uses Lavalink's own recommendations now, no extra setup needed.")
+    await ctx.send(f"♾️ Autoplay turned **{state}** — uses Lavalink's own recommendations.")
+    if player.current:
+        await refresh_now_playing(player)
 
 
 @bot.command()
 @commands.guild_only()
 async def musicstatus(ctx):
     player: LuffyPlayer = ctx.voice_client
-    embed = discord.Embed(title="🎚️ Music Session", color=discord.Color.blurple())
+    connected = player is not None and getattr(player, "connected", False)
+    current = getattr(player, "current", None) if connected else None
+    accent = discord.Color.from_rgb(*get_track_accent_rgb(current)) if current else (ACCENT_INFO if connected else ACCENT_MUTED)
 
-    if player is None or not player.connected:
+    embed = discord.Embed(title="🎚️ Music Studio Status", color=accent)
+    embed.set_author(name="LIVE SESSION TELEMETRY")
+
+    try:
+        nodes = [n for n in wavelink.Pool.nodes.values() if n.status is wavelink.NodeStatus.CONNECTED]
+        node_text = f"`{len(nodes)}` online"
+    except Exception:
+        node_text = "`Unknown`"
+
+    if not connected:
         embed.description = "Not connected to a voice channel."
-        embed.add_field(name="Queue", value="0 upcoming", inline=True)
+        embed.add_field(name="Queue", value="`0` upcoming", inline=True)
+        embed.add_field(name="Lavalink", value=node_text, inline=True)
     else:
-        channel_name = getattr(player.channel, "mention", "voice channel")
-        current = player.current.title if player.current else "Nothing playing"
-        embed.description = f"Connected to {channel_name}\n**{current}**"
-        embed.add_field(name="Queue", value=f"{len(player.queue)} upcoming", inline=True)
-        embed.add_field(
-            name="Playback",
-            value=f"Volume {player.volume}%\nLoop {'On' if player.queue.mode == wavelink.QueueMode.loop else 'Off'}",
-            inline=True,
-        )
+        vc = getattr(player, "channel", None)
+        listeners = len([m for m in getattr(vc, "members", ()) if not m.bot]) if vc else 0
+        channel_name = getattr(vc, "mention", "voice channel")
+        if current:
+            is_stream = bool(getattr(current, "is_stream", False))
+            dur = int(getattr(current, "length", 0) or 0)
+            pos = int(getattr(player, "position", 0) or 0)
+            embed.description = (
+                f"Connected to {channel_name}  •  `{listeners}` listener(s)\n"
+                f"### {track_link(current, 72)}\n"
+                f"-# {clean_author(getattr(current, 'author', None))}  •  {source_label(current)}\n"
+                f"`{progress_bar(pos, dur, size=14, is_stream=is_stream)}`  "
+                f"`{format_duration(pos) if pos else '0:00'} / {'LIVE' if is_stream else format_duration(dur)}`"
+            )
+            if getattr(current, "artwork", None):
+                embed.set_thumbnail(url=current.artwork)
+        else:
+            embed.description = f"Connected to {channel_name}  •  `{listeners}` listener(s)\n*Idle — waiting for requests.*"
+
+        vol = int(player.volume or 0)
+        mode = getattr(player.queue, "mode", wavelink.QueueMode.normal)
+        loop_text = "Track" if mode == wavelink.QueueMode.loop else ("Queue" if mode == wavelink.QueueMode.loop_all else "Off")
+        total_ms = queue_duration_ms(player)
+        embed.add_field(name="Volume", value=f"`{meter_bar(vol, 100, width=8)}` **{vol}%**", inline=False)
+        embed.add_field(name="Queue", value=f"`{len(player.queue)}` ({format_duration(total_ms) if total_ms else '0:00'})", inline=True)
+        embed.add_field(name="Loop", value=f"`{loop_text}`", inline=True)
+        embed.add_field(name="Lavalink", value=node_text, inline=True)
 
     effect = guild_effect[ctx.guild.id] or "Off"
     dj_role_id = dj_roles.get(ctx.guild.id)
@@ -285,16 +366,14 @@ async def musicstatus(ctx):
     embed.add_field(
         name="Modes",
         value=(
-            f"Autoplay {'On' if autoplay_enabled[ctx.guild.id] else 'Off'}\n"
-            f"Fair-play {'On' if fairplay_enabled[ctx.guild.id] else 'Off'}\n"
-            f"24/7 {'On' if persistent_247[ctx.guild.id] else 'Off'}"
+            f"Autoplay `{'On' if autoplay_enabled[ctx.guild.id] else 'Off'}`  •  "
+            f"Fairplay `{'On' if fairplay_enabled[ctx.guild.id] else 'Off'}`  •  "
+            f"24/7 `{'On' if persistent_247[ctx.guild.id] else 'Off'}`"
         ),
-        inline=True,
+        inline=False,
     )
-    embed.add_field(
-        name="Effects",
-        value=f"{effect}\nSpeed {guild_speed[ctx.guild.id]}x\nPitch {guild_pitch[ctx.guild.id]:+.1f}",
-        inline=True,
-    )
-    embed.add_field(name="DJ access", value=dj_role.mention if dj_role else "Everyone", inline=True)
+    embed.add_field(name="Effect", value=f"`{effect.title()}`", inline=True)
+    embed.add_field(name="Speed", value=f"`{guild_speed[ctx.guild.id]:g}x`", inline=True)
+    embed.add_field(name="Pitch", value=f"`{guild_pitch[ctx.guild.id]:+.1f}st`", inline=True)
+    embed.add_field(name="DJ Access", value=dj_role.mention if dj_role else "`Everyone`", inline=False)
     await ctx.send(embed=embed)
