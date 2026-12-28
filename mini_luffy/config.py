@@ -133,15 +133,15 @@ HEAVY_TASK_PATTERN = re.compile(
 # explicit `gemini:` prefix) route to Google AI Studio; everything else (or `nvidia:`
 # prefix) routes to NVIDIA NIM.
 #
-# When GEMINI_API_KEY is set, Google's free tier is used first for higher intelligence:
-# - Fast chat: gemma-4-31b-it (free, ~14,400 RPD / 30 RPM, 140+ languages incl. Manglish)
-#   -> gemini-3.5-flash-lite (~500 RPD) -> NVIDIA NIM fallback (if NVIDIA_API_KEY set).
-# - Smart / coding / math: gemini-4-hydrogen (only Gemini 4 model on free tier)
-#   -> gemini-3.8-flash (~20 RPD) -> gemma-4-31b-it -> NVIDIA NIM fallback.
+# When GEMINI_API_KEY is set, gemini-3.5-flash-lite is primary for both chat chains:
+# - Fast chat: gemini-3.5-flash-lite (~500 RPD free, fast, strong persona persistence)
+#   -> gemma-4-31b-it (~14,400 RPD / 30 RPM free) -> NVIDIA NIM fallback (if set).
+# - Smart / coding / math: gemini-3.5-flash-lite -> gemini-4-hydrogen -> gemini-3.8-flash
+#   -> gemma-4-31b-it -> NVIDIA NIM fallback.
 # - Vision: gemini-3.5-flash-lite -> gemma-4-31b-it (avoids NVIDIA 503 screening outages)
 #   -> NVIDIA NIM vision fallback (if NVIDIA_API_KEY set).
 # - Deep research (/ask-deep): keeps Kimi K3.1 Pro first when NVIDIA_API_KEY is set so
-#   Gemini's smaller daily quota is saved for chat/coding; falls back to gemini-4-hydrogen.
+#   Gemini's daily quota is saved for chat/coding; falls back to gemini-4-hydrogen.
 #
 # Override any chain via env vars: FAST_MODELS, SMART_MODELS, VISION_MODEL, DEEP_MODELS.
 _NVIDIA_FAST_DEFAULTS = [
@@ -153,12 +153,13 @@ _NVIDIA_SMART_DEFAULTS = [
     "nvidia/nemotron-3.5-lightning-30b-a3b",   # fast fallback with thinking disabled
 ]
 _GEMINI_FAST_DEFAULTS = [
-    "gemma-4-31b-it",                          # #3 open model, 14,400 RPD free, multilingual
-    "gemini-3.5-flash-lite",                   # fast fallback (~500 RPD free)
+    "gemini-3.5-flash-lite",                   # primary: fast, ~500 RPD free, persona persistence
+    "gemma-4-31b-it",                          # high-quota fallback (~14,400 RPD free)
 ]
 _GEMINI_SMART_DEFAULTS = [
-    "gemini-4-hydrogen",                       # strongest free Gemini 4 model
-    "gemini-3.8-flash",                        # top Flash coding/reasoning model (~20 RPD free)
+    "gemini-3.5-flash-lite",                   # primary: fast & reliable 3.5 Flash-Lite
+    "gemini-4-hydrogen",                       # stronger fallback Gemini 4 model
+    "gemini-3.8-flash",                        # top Flash coding/reasoning fallback (~20 RPD free)
     "gemma-4-31b-it",                          # high-quota intelligent fallback
 ]
 
