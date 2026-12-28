@@ -33,18 +33,9 @@ def is_command_message(message):
         )
     )
 
-# --- HELPERS ---
-BLOCKED_WORDS_PATTERN = re.compile(
-    r"\b(myre+|punde+|kunne+|pa+ri+|a+ndi+|oo+mbu+|myr|thanth[ae]+)\b",
-    re.IGNORECASE,
-)
-
-
 def filter_cursed_words(text):
-    """Strip/replace cursed Mallu slang words from AI output as a safety net."""
-    if not text:
-        return text
-    return BLOCKED_WORDS_PATTERN.sub("***", text)
+    """Pass-through kept for compatibility; slang censoring removed per owner preference."""
+    return text
 
 
 def get_mentioned_text(message):
