@@ -4,6 +4,7 @@ import discord
 import wavelink
 from discord.ext import commands
 
+from ..config import EMOJI
 from ..core import bot
 from ..embeds import ACCENT_GOLD, ACCENT_MUSIC, safe_md_link
 from .cmd_play import ensure_voice
@@ -103,7 +104,7 @@ def _build_playlist_overview_embed(user, user_playlists):
     lines = []
     for pname, tracks in user_playlists.items():
         dur = format_duration(_playlist_total_ms(tracks)) if tracks else "0:00"
-        icon = "❤️" if pname == "Favourite" else "📁"
+        icon = EMOJI["heart"] if pname == "Favourite" else EMOJI["openfolder"]
         lines.append(f"{icon} **{pname}** — `{len(tracks)}` track(s)  ·  `{dur}`")
     embed = discord.Embed(
         title=f"{user.display_name}'s Library",
@@ -123,7 +124,7 @@ def _build_playlist_detail_embed(name, tracks, page=1, page_size=PLAYLIST_PAGE_S
     page = max(1, min(page, total_pages))
     start = (page - 1) * page_size
     chunk = tracks[start : start + page_size]
-    icon = "❤️" if name == "Favourite" else "📁"
+    icon = EMOJI["heart"] if name == "Favourite" else EMOJI["openfolder"]
     embed = discord.Embed(title=f"{icon} {name}"[:200], color=ACCENT_GOLD)
     embed.set_author(name=f"PLAYLIST  •  PAGE {page}/{total_pages}  •  {len(tracks)} TRACK(S)")
     if chunk:
@@ -176,7 +177,7 @@ class PlaylistPager(LuffyPanel):
     async def next_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self._goto(interaction, min(self.total_pages, self.page + 1))
 
-    @panel_button(label="Play All", emoji="▶️", style=discord.ButtonStyle.success, row=0)
+    @panel_button(label="Play All", emoji=EMOJI["playbuttton"], style=discord.ButtonStyle.success, row=0)
     async def play_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if interaction.user.id != self.owner_id:
             await interaction.response.send_message("Only the playlist owner can trigger this button.", ephemeral=True)
@@ -199,7 +200,7 @@ class PlaylistBrowserView(LuffyPanel):
                 label=pname[:100],
                 value=pname[:100],
                 description=f"{len(tracks)} song(s) • {format_duration(_playlist_total_ms(tracks)) if tracks else '0:00'}"[:100],
-                emoji="❤️" if pname == "Favourite" else "📁",
+                emoji=EMOJI["heart"] if pname == "Favourite" else EMOJI["openfolder"],
             )
             for pname, tracks in list(user_playlists.items())[:25]
         ]
@@ -297,7 +298,7 @@ async def _queue_playlist_tracks(ctx_or_inter, name, tracks, *, reply_ephemeral=
         return
 
     embed = discord.Embed(
-        title=f"📁 {name[:MAX_PLAYLIST_NAME_LENGTH]}",
+        title=f"{EMOJI['openfolder']} {name[:MAX_PLAYLIST_NAME_LENGTH]}",
         description=f"Queued **{added}** song(s) into the playback deck!",
         color=ACCENT_MUSIC,
     )

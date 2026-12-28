@@ -1,7 +1,7 @@
 import discord
 
 from .aigate import ai_allowed_ctx, locked_text
-from .config import MODE_ADMIN_ONLY
+from .config import EMOJI, MODE_ADMIN_ONLY
 from .core import bot
 from .embeds import ACCENT_BRAND, ACCENT_CHILL, ACCENT_COOK
 from .modcases import has_mod_permission
@@ -25,7 +25,7 @@ MODE_META = {
         "PERSONALITY  •  RELAXED",
     ),
     "normal": (
-        "✅ Normal Mode",
+        f"{EMOJI['robot']} Normal Mode",
         "Back to classic friendly Mini Luffy — warm, helpful, and natural.",
         ACCENT_BRAND,
         "PERSONALITY  •  DEFAULT",
@@ -92,7 +92,7 @@ async def mode_cmd(ctx):
     p = _ctx_prefix(ctx)
     title, _, color, eyebrow = MODE_META.get(current, MODE_META["normal"])
     embed = discord.Embed(
-        title=f"🎚️ AI Mode: {current.title()}",
+        title=f"{EMOJI['settings']} AI Mode: {current.title()}",
         description=f"Switch personalities with `{p}cook`, `{p}chill`, or `{p}normal`.",
         color=color,
     )

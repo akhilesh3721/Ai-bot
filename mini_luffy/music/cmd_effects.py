@@ -1,5 +1,6 @@
 from discord.ext import commands
 
+from ..config import EMOJI
 from ..core import bot
 from .card import refresh_now_playing
 from .player import LuffyPlayer, apply_filters
@@ -23,7 +24,7 @@ async def _toggle_effect(ctx, name):
         return
     save_music_settings()
     state = "ON" if guild_effect[ctx.guild.id] == name else "OFF"
-    await ctx.send(f"🎛️ **{name.capitalize()}** turned **{state}**.")
+    await ctx.send(f"{EMOJI['settings']} **{name.capitalize()}** turned **{state}**.")
     if player.current:
         await refresh_now_playing(player)
 

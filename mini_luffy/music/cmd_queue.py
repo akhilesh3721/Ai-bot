@@ -161,7 +161,7 @@ async def trackinfo(ctx):
     if player is None or not player.current:
         await ctx.send("❌ Nothing is playing.")
         return
-    embed = _build_track_info_embed(player, player.current, heading="🎵 Current Track")
+    embed = _build_track_info_embed(player, player.current, heading=f"{EMOJI['vinyl']} Current Track")
     embed.set_author(name="TRACK INSPECTOR")
     await ctx.send(embed=embed)
 
@@ -295,7 +295,7 @@ async def musicsetup_cmd(ctx, channel: discord.TextChannel = None):
         return
 
     embed = discord.Embed(
-        title="🎶 Mini Luffy Jukebox",
+        title=f"{EMOJI['musicplayer']} Mini Luffy Jukebox",
         description=(
             "Welcome to this server's dedicated song-request studio!\n"
             "Just **type a song name or paste a link** below — your message cleans itself up "

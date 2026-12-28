@@ -7,7 +7,7 @@ from urllib.parse import quote
 from memory import clear_memory, forget_profile, get_profile, remember_fact, save_memory, set_nickname
 
 from .ai import parse_remember_command
-from .config import DEFAULT_PREFIX, OWNER_ID
+from .config import DEFAULT_PREFIX, EMOJI, OWNER_ID
 from .core import bot
 from .embeds import (
     ACCENT_BRAND,
@@ -122,7 +122,7 @@ async def profile(ctx):
     interactions = int(data.get("interactions", 0) or 0)
     facts = data.get("facts") if isinstance(data.get("facts"), list) else []
 
-    embed = discord.Embed(title=f"🧠 {ctx.author.display_name}'s Memory", color=ACCENT_BRAND)
+    embed = discord.Embed(title=f"{EMOJI['robot']} {ctx.author.display_name}'s Memory", color=ACCENT_BRAND)
     embed.set_author(name="PERSONAL AI PROFILE")
     avatar = getattr(ctx.author, "display_avatar", None)
     if avatar:
@@ -202,7 +202,7 @@ async def block(ctx, user: discord.User):
             blocked_users.discard(user.id)
         await ctx.send(f"❌ Couldn't save the blocklist: {e}")
         return
-    await ctx.send(f"🚫 Blocked user `{user}` (`{user.id}`).")
+    await ctx.send(f"{EMOJI['disabled']} Blocked user `{user}` (`{user.id}`).")
 
 
 @block.error
@@ -247,7 +247,7 @@ async def blocklist(ctx):
     lines = "\n".join(f"• `{uid}`" for uid in sorted(blocked_users)[:100])
     if len(blocked_users) > 100:
         lines += f"\n… and {len(blocked_users) - 100} more"
-    embed = discord.Embed(title=f"🚫 Blocked Users ({len(blocked_users)})", description=lines[:3500], color=ACCENT_DANGER)
+    embed = discord.Embed(title=f"{EMOJI['disabled']} Blocked Users ({len(blocked_users)})", description=lines[:3500], color=ACCENT_DANGER)
     await ctx.send(embed=embed)
 
 
@@ -335,7 +335,7 @@ async def stats(ctx):
     avg_tok = round(total_tokens / msgs) if msgs > 0 else 0
     uptime = format_uptime(time.time() - getattr(bot, "started_at", time.time()))
 
-    embed = discord.Embed(title="📊 Mini Luffy Telemetry", color=ACCENT_INFO)
+    embed = discord.Embed(title=f"{EMOJI['crown']} Mini Luffy Telemetry", color=ACCENT_INFO)
     embed.set_author(name=f"UPTIME {uptime.upper()}  •  {len(bot.guilds)} SERVERS")
     embed.add_field(name="AI Replies", value=f"`{msgs:,}`", inline=True)
     embed.add_field(name="Vision", value=f"`{bot_stats.get('vision_uses', 0):,}`", inline=True)

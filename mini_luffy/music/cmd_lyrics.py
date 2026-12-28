@@ -12,6 +12,7 @@ import aiohttp
 import discord
 from discord.ext import commands
 
+from ..config import EMOJI
 from ..core import bot
 from ..embeds import ACCENT_LYRICS, ACCENT_MUTED, style_embed
 from ..v2 import LuffyPanel, panel_button
@@ -277,9 +278,9 @@ class FullLyricsView(LuffyPanel):
         if self.found.get("mode") == "roman":
             bits.append(f"{self.found['label']} (romanized)")
         if self.ended:
-            bits.append("■ Lyrics ended")
+            bits.append(f"{EMOJI['disabled']} Lyrics ended")
         elif self.live:
-            bits.append("🔴 Live synced")
+            bits.append(f"{EMOJI['recordbutton']} Live synced")
         elif not self.found["synced"]:
             bits.append("Unsynced lyrics")
         return "  •  ".join(bits)

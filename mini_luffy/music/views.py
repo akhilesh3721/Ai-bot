@@ -153,7 +153,7 @@ def _format_recent_entry(index, entry):
 def _build_studio_embed(guild_id, player: LuffyPlayer | None):
     if player is None or not getattr(player, "connected", False):
         e = discord.Embed(
-            title="🎛️ Studio Deck",
+            title=f"{EMOJI['settings']} Studio Deck",
             description="Not currently connected to a voice channel.\nUse `,play <song>` or the **Search** button below to start a session.",
             color=ACCENT_MUTED,
         )
@@ -178,7 +178,7 @@ def _build_studio_embed(guild_id, player: LuffyPlayer | None):
     else:
         desc = "Connected and idle — queue a track to get started."
 
-    e = discord.Embed(title="🎛️ Studio Deck", description=desc, color=accent)
+    e = discord.Embed(title=f"{EMOJI['settings']} Studio Deck", description=desc, color=accent)
     e.set_author(name="MINI LUFFY AUDIO ENGINE")
     e.add_field(name="Volume", value=f"`{vol_bar}` **{vol}%**", inline=False)
     e.add_field(name="Filter", value=f"`{effect.title()}`", inline=True)
@@ -197,7 +197,7 @@ def _build_studio_embed(guild_id, player: LuffyPlayer | None):
     return e
 
 
-def _build_track_info_embed(player, track, heading="🎵 Track Info"):
+def _build_track_info_embed(player, track, heading=f"{EMOJI['vinyl']} Track Info"):
     is_stream = bool(getattr(track, "is_stream", False))
     dur = int(getattr(track, "length", 0) or 0)
     pos = int(getattr(player, "position", 0) or 0)
@@ -324,7 +324,7 @@ class FullMusicControlsView(LuffyPanel):
         player = self._player(interaction)
         await self._set_vol(interaction, (int(player.volume or 0) + 10) if player else 50)
 
-    @panel_button(label="100%", emoji="🔊", style=discord.ButtonStyle.secondary, row=1)
+    @panel_button(label="100%", emoji=EMOJI["volumeup"], style=discord.ButtonStyle.secondary, row=1)
     async def vol_max(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self._set_vol(interaction, 100)
 
@@ -360,7 +360,7 @@ class FullMusicControlsView(LuffyPanel):
         if player and player.current:
             await refresh_now_playing(player)
 
-    @panel_button(label="24/7", emoji="📻", style=discord.ButtonStyle.secondary, row=2)
+    @panel_button(label="24/7", emoji=EMOJI["recordbutton"], style=discord.ButtonStyle.secondary, row=2)
     async def toggle_247(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not await self._dj_ok(interaction):
             return
@@ -399,7 +399,7 @@ class FullMusicControlsView(LuffyPanel):
             return
         lines = [_format_recent_entry(i + 1, entry) for i, entry in enumerate(reversed(recent))]
         embed = discord.Embed(
-            title="🕐 Recently Played",
+            title=f"{EMOJI['clock']} Recently Played",
             description=_clip("\n".join(lines), 4000),
             color=ACCENT_INFO,
         )
@@ -408,7 +408,7 @@ class FullMusicControlsView(LuffyPanel):
         await interaction.response.send_message(embed=embed, ephemeral=True)
 
     # Row 3: Track Tools
-    @panel_button(label="Track Info", emoji="ℹ️", style=discord.ButtonStyle.secondary, row=3)
+    @panel_button(label="Track Info", emoji=EMOJI["vinyl"], style=discord.ButtonStyle.secondary, row=3)
     async def info_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         player = self._player(interaction)
         if player is None or not player.current:
@@ -425,7 +425,7 @@ class FullMusicControlsView(LuffyPanel):
         status = add_favorite_track(interaction.user.id, player.current)
         title = _clip(getattr(player.current, "title", None) or "Unknown", 120)
         messages = {
-            "added": f"❤️ Saved **{title}** to your **Favourite** playlist.",
+            "added": f"{EMOJI['heart']} Saved **{title}** to your **Favourite** playlist.",
             "exists": f"💛 **{title}** is already in your **Favourite** playlist.",
             "full": f"❌ Your **Favourite** playlist is full ({MAX_TRACKS_PER_PLAYLIST} songs max).",
             "no_uri": "❌ This track has no shareable URL, so it can't be saved.",
@@ -471,7 +471,7 @@ class MusicControlView(LuffyPanel):
 
         pause_btn = self.control_by_name("pause_btn")
         if pause_btn is not None:
-            pause_btn.emoji = "▶️" if player.paused else "⏸️"
+            pause_btn.emoji = EMOJI["playbuttton"] if player.paused else "⏸️"
             pause_btn.style = discord.ButtonStyle.success if player.paused else discord.ButtonStyle.primary
 
         prev_btn = self.control_by_name("previous_btn")
@@ -662,7 +662,7 @@ class MusicControlView(LuffyPanel):
         status = add_favorite_track(interaction.user.id, player.current)
         title = _clip(getattr(player.current, "title", None) or "Unknown", 120)
         messages = {
-            "added": f"❤️ Saved **{title}** to your **Favourite** playlist.",
+            "added": f"{EMOJI['heart']} Saved **{title}** to your **Favourite** playlist.",
             "exists": f"💛 **{title}** is already in your **Favourite** playlist.",
             "full": f"❌ Your **Favourite** playlist is full ({MAX_TRACKS_PER_PLAYLIST} songs max).",
             "no_uri": "❌ This track has no shareable URL, so it can't be saved.",
@@ -744,7 +744,7 @@ def build_queue_embed(player, page=1, page_size=QUEUE_PAGE_SIZE):
 
     current = getattr(player, "current", None)
     accent = discord.Color.from_rgb(*get_track_accent_rgb(current)) if current else ACCENT_INFO
-    embed = discord.Embed(title=f"🎶 Music Queue", color=accent)
+    embed = discord.Embed(title=f"{EMOJI['musicplayer']} Music Queue", color=accent)
     embed.set_author(name=f"PAGE {page} OF {total_pages}  •  {len(upcoming)} UPCOMING")
 
     if current is not None:
@@ -830,7 +830,7 @@ class QueueView(LuffyPanel):
         self._sync_nav()
         await interaction.response.edit_message(embed=embed, view=self)
 
-    @panel_button(emoji="⏮️", style=discord.ButtonStyle.secondary, row=0)
+    @panel_button(emoji=EMOJI["home"], style=discord.ButtonStyle.secondary, row=0)
     async def home_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self._goto(interaction, 1)
 
@@ -838,7 +838,7 @@ class QueueView(LuffyPanel):
     async def prev_page_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self._goto(interaction, max(1, self.page - 1))
 
-    @panel_button(emoji="➡️", style=discord.ButtonStyle.secondary, row=0)
+    @panel_button(emoji=EMOJI["arrowright"], style=discord.ButtonStyle.secondary, row=0)
     async def next_page_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self._goto(interaction, min(self.total_pages, self.page + 1))
 

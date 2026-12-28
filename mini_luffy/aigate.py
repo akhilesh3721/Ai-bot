@@ -17,7 +17,7 @@ import hashlib
 import secrets
 import time
 
-from .config import OWNER_ID
+from .config import EMOJI, OWNER_ID
 from .core import bot
 from .store import load_json, save_json
 
@@ -66,7 +66,7 @@ def locked_notice_due(guild_id):
     return True
 
 def locked_text(prefix=","):
-    return f"🔒 AI is locked on this server. Ask the bot owner for an unlock code, then run `{prefix}unlockai <code>`."
+    return f"{EMOJI['lockx']} AI is locked on this server. Ask the bot owner for an unlock code, then run `{prefix}unlockai <code>`."
 
 def _is_owner(ctx):
     return getattr(getattr(ctx, "author", None), "id", None) == OWNER_ID
@@ -91,7 +91,7 @@ async def aicode(ctx, uses: int = 1):
     _save()
     try:
         await ctx.send(
-            f"🔑 New AI unlock code (**{uses}** use{'s' if uses != 1 else ''}):\n`{code}`\n"
+            f"{EMOJI['permission']} New AI unlock code (**{uses}** use{'s' if uses != 1 else ''}):\n`{code}`\n"
             f"Redeem with `,unlockai {code}` in the target server. "
             f"Use this in a private channel and delete the message once you've shared it."
         )
@@ -111,15 +111,15 @@ async def unlockai(ctx, code: str = None):
                 await ctx.message.delete()  # don't leave an unused code sitting in chat
             except Exception:
                 pass
-        await ctx.send("✅ AI is already unlocked on this server.")
+        await ctx.send(f"{EMOJI['unlock']} AI is already unlocked on this server.")
         return
     if code is None:
         if _is_owner(ctx):
             _data["guilds"][gid] = {"at": int(time.time()), "by": ctx.author.id, "via": "owner"}
             _save()
-            await ctx.send("🔓 AI unlocked on this server.")
+            await ctx.send(f"{EMOJI['unlock']} AI unlocked on this server.")
         else:
-            await ctx.send("🔒 Usage: `,unlockai <code>` - get a code from the bot owner.")
+            await ctx.send(f"{EMOJI['lockx']} Usage: `,unlockai <code>` - get a code from the bot owner.")
         return
     try:
         await ctx.message.delete()  # hide the code from the channel
@@ -144,7 +144,7 @@ async def unlockai(ctx, code: str = None):
         _data["codes"].pop(code_hash, None)
     _data["guilds"][gid] = {"at": int(time.time()), "by": ctx.author.id, "via": "code"}
     _save()
-    await ctx.send("🔓 **AI unlocked** on this server. Mention me or reply to me to chat.")
+    await ctx.send(f"{EMOJI['unlock']} **AI unlocked** on this server. Mention me or reply to me to chat.")
 
 @bot.command(name="lockai")
 async def lockai(ctx, guild_id: int = None):
@@ -155,7 +155,7 @@ async def lockai(ctx, guild_id: int = None):
         await ctx.send("That server wasn't unlocked.")
         return
     _save()
-    await ctx.send(f"🔒 AI locked for `{target}`.")
+    await ctx.send(f"{EMOJI['lockx']} AI locked for `{target}`.")
 
 @bot.command(name="ailist")
 async def ailist(ctx):
@@ -175,12 +175,12 @@ async def ailist(ctx):
         lines.append(f"… and {len(_data['guilds']) - 60} more")
     body = "\n".join(lines) or "None yet."
     embed = discord.Embed(
-        title=f"🔓 Unlocked Servers ({len(_data['guilds'])})",
+        title=f"{EMOJI['unlock']} Unlocked Servers ({len(_data['guilds'])})",
         description=body[:3500],
         color=ACCENT_SUCCESS,
     )
-    embed.set_author(name="AI ACCESS REGISTRY")
-    embed.set_footer(text=f"🔑 Unused unlock codes: {len(_data['codes'])}")
+    embed.set_author(name=f"{EMOJI['robot']} AI ACCESS REGISTRY")
+    embed.set_footer(text=f"{EMOJI['permission']} Unused unlock codes: {len(_data['codes'])}")
     await ctx.send(embed=embed)
 
 @bot.command(name="revokecodes")
@@ -196,4 +196,4 @@ async def revokecodes(ctx):
 async def aistatus(ctx):
     if ctx.guild is None:
         return
-    await ctx.send("🔓 AI is **unlocked** on this server." if is_ai_unlocked(ctx.guild.id) else locked_text())
+    await ctx.send(f"{EMOJI['unlock']} AI is **unlocked** on this server." if is_ai_unlocked(ctx.guild.id) else locked_text())

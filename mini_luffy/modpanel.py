@@ -2,6 +2,7 @@ import discord
 from datetime import timedelta
 from discord.ext import commands
 
+from .config import EMOJI
 from .core import bot
 from .embeds import style_embed
 from .modcases import (
@@ -177,7 +178,7 @@ class ModerationPanelView(LuffyPanel):
             return
         await interaction.response.send_modal(ModerationReasonModal(self, "Timeout"))
 
-    @panel_button(label="Cases", emoji="📁", style=discord.ButtonStyle.secondary, row=0)
+    @panel_button(label="Cases", emoji=EMOJI["openfolder"], style=discord.ButtonStyle.secondary, row=0)
     async def cases_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         target = self.target(interaction.guild)
         if target is None:
@@ -245,7 +246,7 @@ def build_moderation_panel_embed(guild, member):
         desc_lines.append("🆕 *Account is less than 14 days old*")
 
     embed = discord.Embed(
-        title=f"🛡️ {member.display_name}"[:256],
+        title=f"{EMOJI['adminpanel']} {member.display_name}"[:256],
         description="\n".join(desc_lines)[:4096],
         color=color,
     )

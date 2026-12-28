@@ -590,20 +590,20 @@ def build_now_playing_embeds(player: LuffyPlayer, track, *, ended=False, ended_l
     if ended:
         hero_color = ACCENT_MUTED
         deck_color = ACCENT_MUTED
-        eyebrow = f"■ {ended_label.upper()}"
+        eyebrow = f"{EMOJI['disabled']} {ended_label.upper()}"
     elif player.paused:
         hero_color = ACCENT_PAUSED
         deck_color = ACCENT_PAUSED
-        eyebrow = "❚❚ PAUSED"
+        eyebrow = f"{EMOJI['vinyl']} PAUSED"
     elif is_stream:
         hero_color = discord.Color.from_rgb(*_LIVE_ACCENT)
         deck_color = hero_color
-        eyebrow = "● LIVE STREAM"
+        eyebrow = f"{EMOJI['recordbutton']} LIVE STREAM"
     else:
         hero_color = discord.Color.from_rgb(*accent_rgb)
         dark_rgb = _mix(accent_rgb, (24, 26, 36), 0.35)
         deck_color = discord.Color.from_rgb(*dark_rgb)
-        eyebrow = "● NOW PLAYING"
+        eyebrow = f"{EMOJI['vinyl']} NOW PLAYING"
 
     card = discord.Embed(
         description=(
@@ -625,16 +625,16 @@ def build_now_playing_embeds(player: LuffyPlayer, track, *, ended=False, ended_l
     pitch = guild_pitch.get(gid, 0.0)
 
     chips = [
-        f"🔊 `{vol_bar}` **{vol}%**",
+        f"{EMOJI['volumeup']} `{vol_bar}` **{vol}%**",
         f"🔁 **{_loop_label(player)}**",
         f"♾️ **{'On' if autoplay_on else 'Off'}**",
     ]
     if persistent_247.get(gid):
-        chips.append("📻 **24/7**")
+        chips.append(f"{EMOJI['recordbutton']} **24/7**")
     if fairplay_enabled.get(gid):
         chips.append("⚖️ **Fair**")
     if effect:
-        chips.append(f"🎛️ **{effect.title()}**")
+        chips.append(f"{EMOJI['settings']} **{effect.title()}**")
     if speed and speed != 1.0:
         chips.append(f"⚡ **{speed:g}x**")
     if pitch:
@@ -644,7 +644,7 @@ def build_now_playing_embeds(player: LuffyPlayer, track, *, ended=False, ended_l
         description="  •  ".join(chips)[:4000],
         color=deck_color,
     )
-    controls.set_author(name="STUDIO DECK")
+    controls.set_author(name=f"{EMOJI['musicplayer']} STUDIO DECK")
 
     upcoming = list(player.queue)[:3]
     if ended:

@@ -2,6 +2,7 @@ import discord
 import wavelink
 from discord.ext import commands
 
+from ..config import EMOJI
 from ..core import bot
 from ..embeds import ACCENT_INFO, ACCENT_MUSIC, ACCENT_WARN, safe_md_link
 from .card import clean_author, refresh_now_playing
@@ -233,7 +234,7 @@ async def run_search_panel(target, query: str, *, ephemeral: bool = False):
                     for i, t in enumerate(picked)
                 ]
                 result_embed = discord.Embed(
-                    title=f"{'▶️ Started Playback' if started else '➕ Queued'} • {len(picked)} Track(s)",
+                    title=f"{EMOJI['playbuttton'] + ' Started Playback' if started else '➕ Queued'} • {len(picked)} Track(s)",
                     description="\n".join(lines)[:3500],
                     color=ACCENT_MUSIC,
                 )
@@ -311,7 +312,7 @@ async def play(ctx, *, query: str):
                     apply_fairplay_order(player)
                 total_ms = sum(int(getattr(t, "length", 0) or 0) for t in result.tracks if not getattr(t, "is_stream", False))
                 reply_embed = discord.Embed(
-                    title=f"📁 {result.name[:100]}",
+                    title=f"{EMOJI['openfolder']} {result.name[:100]}",
                     description=f"Queued **{added}** song(s)  •  `{format_duration(total_ms)}` total length",
                     color=ACCENT_MUSIC,
                 )
@@ -486,7 +487,7 @@ async def _start_ambience(ctx_or_inter, preset_key: str):
 async def ambience(ctx, preset: str = None):
     if preset is None or preset.lower() not in AMBIENCE_PRESETS:
         embed = discord.Embed(
-            title="🎧 Ambience Radio",
+            title=f"{EMOJI['vinyl']} Ambience Radio",
             description="\n".join(f"{emoji} **{key.title()}** — {desc}" for key, (_, emoji, desc) in AMBIENCE_PRESETS.items()),
             color=ACCENT_INFO,
         )

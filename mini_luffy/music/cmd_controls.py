@@ -97,7 +97,7 @@ async def resume(ctx):
     if player.current:
         schedule_now_playing_updates(player)
         await refresh_now_playing(player)
-    await ctx.send("▶️ Resumed.")
+    await ctx.send(f"{EMOJI['playbuttton']} Resumed.")
 
 
 @bot.command(aliases=["disconnect", "dc"])
@@ -238,7 +238,7 @@ async def volume(ctx, level: int = None):
     if level is None:
         current = int(player.volume) if player else 100
         bar = meter_bar(current, 100, width=12, filled="▰", empty="▱")
-        await ctx.send(f"🔊 Volume: `{bar}` **{current}%**")
+        await ctx.send(f"{EMOJI['volumeup']} Volume: `{bar}` **{current}%**")
         return
     if not await dj_check(ctx):
         return
@@ -254,7 +254,7 @@ async def volume(ctx, level: int = None):
         await ctx.send(f"❌ Couldn't set volume: {e}")
         return
     bar = meter_bar(level, 100, width=12, filled="▰", empty="▱")
-    await ctx.send(f"🔊 Volume set to `{bar}` **{level}%**")
+    await ctx.send(f"{EMOJI['volumeup']} Volume set to `{bar}` **{level}%**")
     if player.current:
         await refresh_now_playing(player)
 
@@ -284,7 +284,7 @@ async def stop(ctx):
         return
     cancel_now_playing_updates(ctx.guild.id)
     await disable_now_playing(ctx.guild.id, ended_label="STOPPED", player=player)
-    await ctx.send("⏹️ Stopped and cleared the queue.")
+    await ctx.send(f"{EMOJI['disabled']} Stopped and cleared the queue.")
 
 
 @bot.command()
@@ -318,7 +318,7 @@ async def musicstatus(ctx):
     current = getattr(player, "current", None) if connected else None
     accent = discord.Color.from_rgb(*get_track_accent_rgb(current)) if current else (ACCENT_INFO if connected else ACCENT_MUTED)
 
-    embed = discord.Embed(title="🎚️ Music Studio Status", color=accent)
+    embed = discord.Embed(title=f"{EMOJI['musicplayer']} Music Studio Status", color=accent)
     embed.set_author(name="LIVE SESSION TELEMETRY")
 
     try:

@@ -5,6 +5,7 @@ import re
 import wavelink
 from discord.ext import commands
 
+from .config import EMOJI
 from .core import bot
 from .embeds import text_embed
 from .music.cmd_play import ensure_voice
@@ -158,14 +159,14 @@ async def guessthesong(ctx):
     import time as _time
     ends_at = int(_time.time()) + GUESS_SNIPPET_SECONDS
     embed = discord.Embed(
-        title="🎮 Guess the Song!",
+        title=f"{EMOJI['vinyl']} Guess the Song!",
         description=(
             f"Playing a **{GUESS_SNIPPET_SECONDS}s** mystery clip — type the song title in chat!\n"
             f"Round ends <t:{ends_at}:R>."
         ),
         color=discord.Color.gold(),
     )
-    embed.set_author(name="MUSIC MINIGAME")
+    embed.set_author(name=f"{EMOJI['musicplayer']} MUSIC MINIGAME")
     try:
         await ctx.send(embed=embed)
     except Exception:
@@ -235,7 +236,7 @@ async def guessthesongleaderboard(ctx):
         bar = meter_bar(points, top_pts, width=7, filled="▰", empty="▱")
         lines.append(f"{rank_badge}  **{name}**  —  `{bar}`  **{points}** pt{'s' if points != 1 else ''}")
     embed = discord.Embed(
-        title="🏆 Guess the Song Leaderboard",
+        title=f"{EMOJI['crown']} Guess the Song Leaderboard",
         description="\n".join(lines),
         color=discord.Color.gold(),
     )

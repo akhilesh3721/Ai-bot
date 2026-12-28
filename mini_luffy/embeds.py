@@ -130,26 +130,46 @@ def card_embed(
     return style_embed(embed)
 
 
+def _custom_emoji_tuple(*keys):
+    try:
+        from .config import EMOJI
+    except Exception:
+        return ()
+    return tuple(EMOJI[k] for k in keys if k in EMOJI)
+
+
 def text_embed(content, color=None):
     content = str(content)
     if len(content) > 4096:
         content = content[:4093] + "..."
     if color is None:
-        if content.startswith(("❌", "🚫", "🛑", "⛔")):
+        danger_prefixes = ("❌", "🚫", "🛑", "⛔") + _custom_emoji_tuple("disabled", "banuser", "kick")
+        success_prefixes = ("✅", "➕", "📬", "🎉", "🔓", "♻️") + _custom_emoji_tuple("unlock")
+        warn_prefixes = ("⏰", "⚠️", "⌛", "⏳", "🔒") + _custom_emoji_tuple("lockx", "permission")
+        music_prefixes = (
+            "▶️", "🎵", "🎶", "🎧", "⏮️", "⏭️", "⏯️", "⏸️", "🔁", "🔀",
+            "♾️", "🔊", "🔉", "⏩", "⏪", "⏫", "📻", "🎚️", "🎛️",
+        ) + _custom_emoji_tuple(
+            "playbuttton", "musicplayer", "vinyl", "recordbutton", "volumeup", "openeddooraperture",
+        )
+        info_prefixes = ("🔎", "🔍", "ℹ️", "📋", "📝", "🧠", "🧹") + _custom_emoji_tuple(
+            "help", "robot", "settings", "openfolder", "clock",
+        )
+        if content.startswith(danger_prefixes):
             color = ACCENT_DANGER
-        elif content.startswith(("✅", "➕", "📬", "🎉", "🔓", "♻️")):
+        elif content.startswith(success_prefixes):
             color = ACCENT_SUCCESS
-        elif content.startswith(("⏰", "⚠️", "⌛", "⏳", "🔒")):
+        elif content.startswith(warn_prefixes):
             color = ACCENT_WARN
-        elif content.startswith(("▶️", "🎵", "🎶", "🎧", "⏮️", "⏭️", "⏯️", "⏸️", "🔁", "🔀", "♾️", "🔊", "🔉", "⏩", "⏪", "⏫", "📻", "🎚️", "🎛️")):
+        elif content.startswith(music_prefixes):
             color = ACCENT_MUSIC
-        elif content.startswith(("🔎", "🔍", "ℹ️", "📋", "📝", "🧠", "🧹")):
+        elif content.startswith(info_prefixes):
             color = ACCENT_INFO
         elif content.startswith(("🔥",)):
             color = ACCENT_COOK
         elif content.startswith(("🌿",)):
             color = ACCENT_CHILL
-        elif content.startswith(("🏆", "⭐", "✨")):
+        elif content.startswith(("🏆", "⭐", "✨") + _custom_emoji_tuple("crown", "heart")):
             color = ACCENT_GOLD
         else:
             color = DEFAULT_EMBED_COLOR

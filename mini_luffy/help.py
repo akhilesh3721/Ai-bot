@@ -276,14 +276,14 @@ def build_help_home_embed(prefix=DEFAULT_PREFIX):
         for data in HELP_CATEGORIES.values()
     ]
     embed = discord.Embed(
-        title="Command Hub",
+        title=f"{EMOJI['help']} Command Hub",
         description=(
             f"Browse **{total_cmds}** commands across **{len(HELP_CATEGORIES)}** modules using the dropdown below.\n"
             f"Server prefix: `{prefix}`  •  Slash commands: `/`"
         ),
         color=ACCENT_BRAND,
     )
-    embed.set_author(name="MINI LUFFY  •  AI + STUDIO MUSIC + MOD")
+    embed.set_author(name=f"{EMOJI['robot']} MINI LUFFY  •  AI + STUDIO MUSIC + MOD")
     embed.add_field(name="Modules", value="\n".join(cat_lines), inline=False)
     embed.set_footer(text=f"Tip: {prefix}help <command> for usage, aliases & examples")
     if bot.user is not None:

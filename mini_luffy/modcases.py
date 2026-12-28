@@ -21,7 +21,7 @@ CASE_STYLES = {
     "unmute":  ("🔊", "Timeout Removed", discord.Color.green()),
     "kick":    (EMOJI["kick"], "Kick", discord.Color.red()),
     "ban":     (EMOJI["banuser"], "Ban", discord.Color.dark_red()),
-    "unban":   ("🔓", "Unban", discord.Color.green()),
+    "unban":   (EMOJI["unlock"], "Unban", discord.Color.green()),
     "softban": ("🧹", "Softban", discord.Color.dark_orange()),
     "note":    ("📝", "Note", discord.Color.light_grey()),
     "unwarn":  ("♻️", "Warning Removed", discord.Color.green()),
@@ -253,7 +253,7 @@ class CasesPager(LuffyPanel):
 
     def embed(self):
         records = self._records()
-        title = "⚠️ Warning History" if self.warnings_only else "🛡️ Moderation History"
+        title = "⚠️ Warning History" if self.warnings_only else f"{EMOJI['adminpanel']} Moderation History"
         active = active_warning_count(self.guild.id, self.member.id)
         embed = discord.Embed(
             title=f"{title} • {self.member.display_name}"[:256],
