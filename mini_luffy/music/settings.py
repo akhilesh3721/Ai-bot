@@ -32,8 +32,8 @@ DEFAULT_LAVALINK_NODES = [
     ("v4.lavalink.rocks", 443, "horizxon.tech", True),
     ("lavalink-v4.huntolls-bot.xyz", 443, "youshallnotpass", True),
     ("lavalinkv4-id.serenetia.com", 443, "BatuManaBisa", True),
-    ("lavalinkv4-eu.serentia.com", 443, "BatuManaBisa", True),
-    ("lavalink.serentia.com", 443, "BatuManaBisa", True),
+    ("lavalinkv4-eu.serenetia.com", 443, "BatuManaBisa", True),
+    ("lavalink.serenetia.com", 443, "BatuManaBisa", True),
     ("lavalink.hewkawar.xyz", 443, "HewkawArrPass", True),
 ]
 

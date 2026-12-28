@@ -12,6 +12,7 @@ class LuffyPlayer(wavelink.Player):
         self.home: discord.abc.Messageable | None = None
         self._now_playing_message = None
         self.queue_lock = asyncio.Lock()
+        self._filters_active = False
 
 def format_duration(ms):
     if not ms:
@@ -268,14 +269,21 @@ def apply_fairplay_order(player: LuffyPlayer):
     for track in interleaved:
         player.queue.put(track)
 
-async def apply_filters(player: LuffyPlayer):
+async def apply_filters(player: LuffyPlayer, *, only_if_needed: bool = False):
     guild = getattr(player, "guild", None)
     if guild is None:
         return
     guild_id = guild.id
-    filters = wavelink.Filters()
     effect = guild_effect[guild_id]
+    speed = guild_speed[guild_id] or 1.0
+    pitch_semitones = guild_pitch[guild_id] or 0
+    has_active = bool(effect) or speed != 1.0 or pitch_semitones != 0
 
+    # Avoid flushing Lavalink's audio pipeline with an empty PATCH on every track start
+    if only_if_needed and not has_active and not getattr(player, "_filters_active", False):
+        return
+
+    filters = wavelink.Filters()
     if effect == "bassboost":
         filters.equalizer.set(bands=[{"band": 0, "gain": 0.25}, {"band": 1, "gain": 0.2}, {"band": 2, "gain": 0.15}])
     elif effect == "treble":
@@ -291,8 +299,6 @@ async def apply_filters(player: LuffyPlayer):
     elif effect == "rotation":
         filters.rotation.set(rotation_hz=0.25)
 
-    speed = guild_speed[guild_id] or 1.0
-    pitch_semitones = guild_pitch[guild_id] or 0
     if effect in ("nightcore", "vaporwave") or speed != 1.0 or pitch_semitones != 0:
         if effect == "nightcore":
             ts_speed, ts_pitch = 1.17, 1.15
@@ -303,6 +309,7 @@ async def apply_filters(player: LuffyPlayer):
         filters.timescale.set(speed=ts_speed, pitch=ts_pitch, rate=1.0)
 
     await player.set_filters(filters)
+    player._filters_active = has_active
 
 
 def source_label(track):

@@ -33,7 +33,7 @@ from .settings import (
 )
 
 
-CARD_UPDATE_INTERVAL = 10  # seconds between progress/time-remaining refreshes on the live card
+CARD_UPDATE_INTERVAL = 20  # seconds between progress refreshes (keeps event loop & Discord edits light)
 now_playing_update_tasks = {}  # guild_id -> asyncio.Task
 _DEFAULT_ACCENT = (29, 185, 84)  # Studio Emerald
 _PAUSED_ACCENT = (245, 166, 35)   # Warm Amber
@@ -44,6 +44,7 @@ _ENDED_ACCENT = (110, 118, 134)   # Muted Slate
 _ARTWORK_CACHE = {}
 _ARTWORK_CACHE_LIMIT = 64
 _ARTWORK_TIMEOUT = aiohttp.ClientTimeout(total=3, connect=1.5, sock_read=2)
+_ARTWORK_SESSION: aiohttp.ClientSession | None = None
 # Track key -> accent_rgb so embed builder matches the generated PNG without refetching
 _TRACK_ACCENT_CACHE = {}
 
@@ -132,6 +133,19 @@ def _cache_artwork(url, image, accent):
     _ARTWORK_CACHE[url] = (image, accent)
 
 
+def _get_artwork_session():
+    global _ARTWORK_SESSION
+    if _ARTWORK_SESSION is None or _ARTWORK_SESSION.closed:
+        _ARTWORK_SESSION = aiohttp.ClientSession(timeout=_ARTWORK_TIMEOUT)
+    return _ARTWORK_SESSION
+
+
+def _decode_artwork(data):
+    image = Image.open(BytesIO(data)).convert("RGB")
+    accent = extract_dominant_color(image)
+    return image, accent
+
+
 async def _fetch_artwork(url):
     """Fetch album art and its dominant accent color. Returns (PIL.Image | None, rgb_tuple)."""
     if not url:
@@ -140,14 +154,13 @@ async def _fetch_artwork(url):
         cached, accent = _ARTWORK_CACHE[url]
         return (cached.copy() if cached is not None else None), accent
     try:
-        async with aiohttp.ClientSession(timeout=_ARTWORK_TIMEOUT) as session:
-            async with session.get(url) as resp:
-                if resp.status != 200:
-                    _cache_artwork(url, None, _DEFAULT_ACCENT)
-                    return None, _DEFAULT_ACCENT
-                data = await resp.read()
-        image = Image.open(BytesIO(data)).convert("RGB")
-        accent = extract_dominant_color(image)
+        session = _get_artwork_session()
+        async with session.get(url) as resp:
+            if resp.status != 200:
+                _cache_artwork(url, None, _DEFAULT_ACCENT)
+                return None, _DEFAULT_ACCENT
+            data = await resp.read()
+        image, accent = await asyncio.to_thread(_decode_artwork, data)
         _cache_artwork(url, image, accent)
         return image.copy(), accent
     except Exception as e:
@@ -278,12 +291,53 @@ def _draw_fallback_sleeve(size, accent_rgb):
 
 async def generate_now_playing_card(track, position_ms, requester, player=None, *, ended=False, ended_label="ENDED"):
     """Studio Glass Vinyl Card (900x280): adaptive album-art glow, vinyl disc peek, glass chips,
-    and deterministic SoundCloud-style waveform progress bar."""
+    and deterministic SoundCloud-style waveform progress bar. Heavy Pillow work runs off-loop."""
     art, art_accent = await _fetch_artwork(getattr(track, "artwork", None))
     _TRACK_ACCENT_CACHE[_track_key(track)] = art_accent
 
     is_stream = bool(getattr(track, "is_stream", False))
     is_paused = player is not None and bool(getattr(player, "paused", False))
+    duration_ms = int(getattr(track, "length", 0) or 0)
+    src_clean = source_label(track).upper()
+    title_raw = _sanitize_text(getattr(track, "title", None) or "Unknown Track")
+    subtitle_raw = _sanitize_text(clean_author(getattr(track, "author", None)))
+    req_clean = _sanitize_text(requester or "Autoplay")
+    chips = _detail_chips(player, ended=ended)
+
+    return await asyncio.to_thread(
+        _render_card_sync,
+        art=art,
+        art_accent=art_accent,
+        is_stream=is_stream,
+        is_paused=is_paused,
+        ended=ended,
+        ended_label=ended_label,
+        title_raw=title_raw,
+        subtitle_raw=subtitle_raw,
+        req_clean=req_clean,
+        src_clean=src_clean,
+        chips=chips,
+        position_ms=position_ms,
+        duration_ms=duration_ms,
+    )
+
+
+def _render_card_sync(
+    *,
+    art,
+    art_accent,
+    is_stream,
+    is_paused,
+    ended,
+    ended_label,
+    title_raw,
+    subtitle_raw,
+    req_clean,
+    src_clean,
+    chips,
+    position_ms,
+    duration_ms,
+):
     if ended:
         accent = _ENDED_ACCENT
     elif is_paused:
@@ -425,25 +479,21 @@ async def generate_now_playing_card(track, position_ms, requester, player=None, 
         draw.ellipse([text_x + 11, 38, text_x + 19, 46], fill=dot_color)
     draw.text((text_x + 25, 36), status_text, font=pill_font, fill=status_txt_color)
 
-    req_clean = _sanitize_text(requester or "Autoplay")
-    src_clean = source_label(track).upper()
     req_label = _truncate_text(draw, f"{src_clean} • {req_clean}", req_font, max(110, text_width - st_w - 16))
     req_w = draw.textlength(req_label, font=req_font)
     draw.text((text_x + text_width - req_w, 36), req_label, font=req_font, fill=(210, 214, 226, 200))
 
     # Track title
-    title_raw = _sanitize_text(getattr(track, "title", None) or "Unknown Track")
     title = _truncate_text(draw, title_raw, title_font, text_width)
     draw.text((text_x, 70), title, font=title_font, fill=(255, 255, 255, 255 if not ended else 205))
 
     # Artist
-    subtitle_raw = _sanitize_text(clean_author(getattr(track, "author", None)))
     subtitle = _truncate_text(draw, subtitle_raw, sub_font, text_width)
     draw.text((text_x, 108), subtitle, font=sub_font, fill=(212, 217, 232, 215 if not ended else 155))
 
     # Active telemetry chips row (silky frosted glass!)
     chip_x = text_x
-    for label, active in _detail_chips(player, ended=ended):
+    for label, active in chips:
         cw = draw.textlength(label, font=chip_font) + 28
         if chip_x + cw > text_x + text_width:
             break
@@ -461,7 +511,6 @@ async def generate_now_playing_card(track, position_ms, requester, player=None, 
     wave_top = 186
     wave_height = 40
     wave_mid = wave_top + wave_height // 2
-    duration_ms = int(getattr(track, "length", 0) or 0)
     if is_stream or duration_ms <= 0:
         position_ms = max(0, int(position_ms or 0))
         progress = 1.0 if is_stream else 0.0
@@ -527,7 +576,7 @@ async def generate_now_playing_card(track, position_ms, requester, player=None, 
     base.alpha_composite(ui_layer)
 
     buffer = BytesIO()
-    base.convert("RGB").save(buffer, format="PNG", optimize=True)
+    base.convert("RGB").save(buffer, format="PNG", compress_level=3)
     buffer.seek(0)
     return buffer
 

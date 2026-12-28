@@ -18,7 +18,7 @@ async def on_wavelink_track_start(payload: wavelink.TrackStartEventPayload):
         return
     cancel_idle_disconnect(player.guild.id)
 
-    filter_task = asyncio.create_task(apply_filters(player))
+    filter_task = asyncio.create_task(apply_filters(player, only_if_needed=True))
 
     if guessing_active.get(player.guild.id):
         try:
@@ -192,8 +192,15 @@ async def on_wavelink_track_stuck(payload: wavelink.TrackStuckEventPayload):
         return
     threshold = getattr(payload, "threshold", getattr(payload, "threshold_ms", None))
     title = getattr(getattr(payload, "track", None), "title", None) or "Unknown track"
-    print(f"[Music] Track stuck: {title} (threshold {threshold}ms)")
-    await _notify_home(player, f"⚠️ **{title[:80]}** got stuck - skipping...")
+    node = getattr(player, "node", None)
+    from .node import node_health_snapshot
+    snap = node_health_snapshot(node) if node is not None else {"id": "unknown", "cpu_pct": None}
+    cpu_bit = f", cpu={snap['cpu_pct']}%" if snap["cpu_pct"] is not None else ""
+    print(f"[Music] Track stuck: {title} (threshold {threshold}ms, node={snap['id']}{cpu_bit})")
+    await _notify_home(
+        player,
+        f"⚠️ **{title[:80]}** got stuck on `{snap['id']}` — skipping... (Try `,fixaudio` if it keeps stuttering.)",
+    )
     try:
         await player.skip()
     except Exception as e:

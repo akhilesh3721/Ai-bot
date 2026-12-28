@@ -72,6 +72,7 @@ HELP_CATEGORIES = {
                 ("ambience [preset]", "Interactive soundscape picker (rain, fire, cafe, study...)"),
                 ("247", "Toggle 24/7 mode (stay in voice)"),
                 ("autoplay", "Toggle auto-continuing with similar tracks"),
+                ("fixaudio (,switchnode)", "Move playback to the healthiest Lavalink node if audio stutters"),
                 ("leave (,dc)", "Disconnect from voice"),
                 ("clearupcoming (,clearup)", "Clear upcoming songs without stopping"),
             ]),

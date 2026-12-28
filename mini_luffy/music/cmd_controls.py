@@ -322,9 +322,12 @@ async def musicstatus(ctx):
     embed.set_author(name="LIVE SESSION TELEMETRY")
 
     try:
+        from .node import node_health_snapshot
         nodes = [n for n in wavelink.Pool.nodes.values() if n.status is wavelink.NodeStatus.CONNECTED]
         node_text = f"`{len(nodes)}` online"
     except Exception:
+        node_health_snapshot = None
+        nodes = []
         node_text = "`Unknown`"
 
     if not connected:
@@ -360,6 +363,23 @@ async def musicstatus(ctx):
         embed.add_field(name="Loop", value=f"`{loop_text}`", inline=True)
         embed.add_field(name="Lavalink", value=node_text, inline=True)
 
+        # Active node health telemetry (helps spot stuttering public nodes immediately)
+        active_node = getattr(player, "node", None)
+        if active_node is not None and node_health_snapshot is not None:
+            snap = node_health_snapshot(active_node)
+            ping_ms = getattr(player, "ping", None)
+            parts = [f"`{snap['id']}`"]
+            if isinstance(ping_ms, (int, float)) and ping_ms >= 0:
+                parts.append(f"Ping `{int(ping_ms)}ms`")
+            if snap["cpu_pct"] is not None:
+                warn = " ⚠️" if snap["cpu_pct"] >= 75 else ""
+                parts.append(f"CPU `{snap['cpu_pct']}%`{warn}")
+            if snap["playing"] is not None:
+                parts.append(f"Playing `{snap['playing']}`")
+            if snap["frame_deficit"]:
+                parts.append(f"Deficit `{snap['frame_deficit']}` ⚠️")
+            embed.add_field(name="Active Audio Node", value="  •  ".join(parts), inline=False)
+
     effect = guild_effect[ctx.guild.id] or "Off"
     dj_role_id = dj_roles.get(ctx.guild.id)
     dj_role = ctx.guild.get_role(dj_role_id) if dj_role_id else None
@@ -376,4 +396,27 @@ async def musicstatus(ctx):
     embed.add_field(name="Speed", value=f"`{guild_speed[ctx.guild.id]:g}x`", inline=True)
     embed.add_field(name="Pitch", value=f"`{guild_pitch[ctx.guild.id]:+.1f}st`", inline=True)
     embed.add_field(name="DJ Access", value=dj_role.mention if dj_role else "`Everyone`", inline=False)
+    embed.set_footer(text="Stuttering? Run ,fixaudio to switch to a healthier Lavalink node")
     await ctx.send(embed=embed)
+
+
+@bot.command(name="fixaudio", aliases=["switchnode"])
+@commands.guild_only()
+async def fixaudio(ctx):
+    """Switch this server's playback to the healthiest available Lavalink node if audio stutters."""
+    if not await dj_check(ctx):
+        return
+    player: LuffyPlayer = ctx.voice_client
+    if player is None or not getattr(player, "connected", False):
+        await ctx.send("❌ Not connected to voice.")
+        return
+    from .node import switch_player_node
+    async with ctx.typing():
+        ok, message = await switch_player_node(player)
+    if ok:
+        await ctx.send(f"{EMOJI['settings']} {message}")
+        active = getattr(ctx.guild, "voice_client", None)
+        if active and getattr(active, "current", None):
+            await refresh_now_playing(active)
+    else:
+        await ctx.send(f"⚠️ {message}")

@@ -19,6 +19,133 @@ def _connected_nodes():
     except Exception:
         return []
 
+
+def node_health_snapshot(node) -> dict:
+    """Safely extract live load/player/frame metrics from a wavelink.Node."""
+    info = {
+        "id": getattr(node, "identifier", "unknown"),
+        "players": None,
+        "playing": None,
+        "cpu_pct": None,
+        "mem_pct": None,
+        "frame_deficit": None,
+        "frame_nulled": None,
+        "score": 50.0,
+    }
+    stats = getattr(node, "stats", None)
+    if stats is None:
+        return info
+    try:
+        info["players"] = getattr(stats, "players", None)
+        info["playing"] = getattr(stats, "playing", None)
+        cpu = getattr(stats, "cpu", None)
+        if cpu is not None:
+            load = getattr(cpu, "lavalink_load", None)
+            if load is None:
+                load = getattr(cpu, "system_load", None)
+            if isinstance(load, (int, float)):
+                info["cpu_pct"] = round(max(0.0, float(load)) * 100.0, 1)
+        mem = getattr(stats, "memory", None)
+        if mem is not None:
+            used = getattr(mem, "used", None)
+            alloc = getattr(mem, "allocated", None) or getattr(mem, "reservable", None)
+            if isinstance(used, (int, float)) and isinstance(alloc, (int, float)) and alloc > 0:
+                info["mem_pct"] = round(max(0.0, min(100.0, (used / alloc) * 100.0)), 1)
+        frames = getattr(stats, "frames", None)
+        if frames is not None:
+            info["frame_deficit"] = getattr(frames, "deficit", None)
+            info["frame_nulled"] = getattr(frames, "nulled", None)
+    except Exception:
+        pass
+    # Lower score = healthier node for smooth stutter-free audio
+    score = 0.0
+    if info["cpu_pct"] is not None:
+        score += info["cpu_pct"] * 1.4
+    if info["playing"] is not None:
+        score += float(info["playing"]) * 1.2
+    if info["mem_pct"] is not None:
+        score += info["mem_pct"] * 0.25
+    if info["frame_deficit"]:
+        score += float(info["frame_deficit"]) * 0.5
+    if info["frame_nulled"]:
+        score += float(info["frame_nulled"]) * 0.8
+    info["score"] = round(score, 2)
+    return info
+
+
+def best_connected_node(exclude=None):
+    """Return the healthiest connected Lavalink node (lowest CPU/load/frame-loss score)."""
+    candidates = [n for n in _connected_nodes() if exclude is None or n is not exclude]
+    if not candidates:
+        return None
+    return min(candidates, key=lambda n: node_health_snapshot(n)["score"])
+
+
+async def switch_player_node(player: LuffyPlayer):
+    """Move an active player onto the healthiest alternative Lavalink node while preserving state.
+    Returns (ok, message)."""
+    current_node = getattr(player, "node", None)
+    old_id = getattr(current_node, "identifier", "unknown")
+    if len(_connected_nodes()) < 2:
+        await _connect_all(skip_known=True)
+    target = best_connected_node(exclude=current_node)
+    if target is None:
+        if current_node is not None:
+            return False, f"No alternate Lavalink node is online right now (still on `{old_id}`)."
+        return False, "No Lavalink node is online right now."
+
+    new_id = getattr(target, "identifier", "unknown")
+    track = getattr(player, "current", None)
+    position = max(0, int(getattr(player, "position", 0) or 0))
+    is_stream = bool(getattr(track, "is_stream", False)) if track else False
+    was_paused = bool(getattr(player, "paused", False))
+    vol = int(getattr(player, "volume", 100) or 100)
+
+    # Prefer wavelink's native switch_node when available (seamless move without dropping VC)
+    if hasattr(player, "switch_node"):
+        try:
+            await asyncio.wait_for(player.switch_node(target), timeout=10)
+            if track is not None and not is_stream and abs(int(getattr(player, "position", 0) or 0) - position) > 4000:
+                await player.seek(position)
+            snap = node_health_snapshot(target)
+            cpu_bit = f" • CPU `{snap['cpu_pct']}%`" if snap["cpu_pct"] is not None else ""
+            return True, f"Switched audio node `{old_id}` → **`{new_id}`**{cpu_bit}."
+        except Exception as e:
+            print(f"[Music] switch_node failed ({old_id} -> {new_id}): {e!r}")
+
+    # Fallback: reconnect cleanly on the healthiest node and resume at the exact timestamp
+    channel = getattr(player, "channel", None)
+    home = getattr(player, "home", None)
+    saved_queue = list(getattr(player, "queue", ()) or ())
+    saved_mode = getattr(getattr(player, "queue", None), "mode", None)
+    saved_autoplay = getattr(player, "autoplay", None)
+    if channel is None:
+        return False, f"Couldn't switch from `{old_id}` — not in a voice channel."
+    try:
+        await player.disconnect()
+    except Exception:
+        pass
+    try:
+        new_player = await channel.connect(cls=LuffyPlayer, self_deaf=True)
+    except TypeError:
+        new_player = await channel.connect(cls=LuffyPlayer)
+    new_player.home = home
+    if saved_mode is not None:
+        new_player.queue.mode = saved_mode
+    if saved_autoplay is not None:
+        new_player.autoplay = saved_autoplay
+    for queued in saved_queue:
+        new_player.queue.put(queued)
+    try:
+        await new_player.set_volume(vol)
+    except Exception:
+        pass
+    if track is not None:
+        await new_player.play(track, start=0 if is_stream else position, paused=was_paused)
+    active_id = getattr(getattr(new_player, "node", None), "identifier", new_id)
+    return True, f"Reconnected audio `{old_id}` → **`{active_id}`** at `{position // 1000}s`."
+
+
 async def _connect_all(skip_known=True):
     """Tries every configured node on its own, so one dead host never blocks the others.
     Returns how many are connected afterwards. Existing pool nodes are reconnected separately
