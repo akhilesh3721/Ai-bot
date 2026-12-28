@@ -1,0 +1,809 @@
+#!/usr/bin/env python3
+"""Generate Mini Luffy's cohesive Studio Glass Vinyl Discord Application Emoji pack.
+
+Outputs:
+- 31 static transparent 128x128 PNG icons (4x supersampled from 512x512)
+- 4 smooth animated 128x128 GIF icons (<256 KiB each, transparent background)
+- assets/mini_luffy_emojis.zip (ready for Discord Developer Portal upload)
+- Optional Discord dark-theme preview contact sheet (--preview <path>)
+
+Requires only Pillow (already listed in requirements.txt).
+"""
+
+import argparse
+import math
+import zipfile
+from pathlib import Path
+
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
+
+ROOT = Path(__file__).resolve().parent.parent
+OUT_DIR = ROOT / "assets" / "emojis"
+ZIP_PATH = ROOT / "assets" / "mini_luffy_emojis.zip"
+
+S = 512   # 4x supersample canvas
+OUT = 128 # Final Discord recommended emoji size
+C = S // 2
+
+# Studio Glass Vinyl Palette (matches mini_luffy/embeds.py)
+WHITE = (248, 250, 252, 255)
+WHITE_SOFT = (226, 232, 240, 255)
+VIOLET = (111, 91, 214)       # #6F5BD6
+VIOLET_HI = (158, 134, 255)
+EMERALD = (29, 185, 84)       # #1DB954
+EMERALD_HI = (74, 222, 128)
+AMBER = (245, 166, 35)        # #F5A623
+AMBER_HI = (253, 211, 77)
+CRIMSON = (231, 76, 60)       # #E74C3C
+CRIMSON_HI = (255, 112, 102)
+ROSE = (255, 77, 109)         # #FF4D6D
+ROSE_HI = (255, 130, 160)
+GOLD = (241, 196, 15)         # #F1C40F
+GOLD_HI = (254, 232, 115)
+SKY = (52, 152, 219)          # #3498DB
+SKY_HI = (110, 200, 255)
+CYAN = (56, 224, 255)
+OBSIDIAN = (26, 28, 38)
+OBSIDIAN_LO = (16, 17, 24)
+
+
+def new_canvas():
+    return Image.new("RGBA", (S, S), (0, 0, 0, 0))
+
+
+def downscale(img: Image.Image) -> Image.Image:
+    return img.resize((OUT, OUT), Image.Resampling.LANCZOS)
+
+
+def mix(c1, c2, t):
+    t = max(0.0, min(1.0, t))
+    return tuple(int(c1[i] + (c2[i] - c1[i]) * t) for i in range(3))
+
+
+def gradient_layer(c_top, c_bot, size=S, diagonal=False):
+    grad = Image.new("RGBA", (size, size), (0, 0, 0, 255))
+    gd = ImageDraw.Draw(grad)
+    if diagonal:
+        for y in range(size):
+            for x in range(0, size, 4):
+                t = (x + y) / max(1, 2 * (size - 1))
+                gd.line([(x, y), (x + 3, y)], fill=(*mix(c_top, c_bot, t), 255))
+    else:
+        for y in range(size):
+            t = y / max(1, size - 1)
+            gd.line([(0, y), (size, y)], fill=(*mix(c_top, c_bot, t), 255))
+    return grad
+
+
+def apply_gradient_mask(mask: Image.Image, c_top, c_bot, diagonal=True):
+    grad = gradient_layer(c_top, c_bot, mask.size[0], diagonal=diagonal)
+    out = Image.new("RGBA", mask.size, (0, 0, 0, 0))
+    out.paste(grad, (0, 0), mask)
+    return out
+
+
+def round_line(draw: ImageDraw.ImageDraw, pts, width, fill):
+    """Polyline with buttery rounded joins and caps."""
+    r = width / 2
+    for i in range(len(pts) - 1):
+        draw.line([pts[i], pts[i + 1]], fill=fill, width=width)
+    for x, y in pts:
+        draw.ellipse([x - r, y - r, x + r, y + r], fill=fill)
+
+
+def badge_base(c_top, c_bot, pad=44, radius=112):
+    """Premium rounded-square glass badge with inner top highlight."""
+    mask = Image.new("L", (S, S), 0)
+    ImageDraw.Draw(mask).rounded_rectangle([pad, pad, S - pad, S - pad], radius=radius, fill=255)
+    img = apply_gradient_mask(mask, c_top, c_bot, diagonal=True)
+    # Subtle glass rim
+    rim = new_canvas()
+    rd = ImageDraw.Draw(rim)
+    rd.rounded_rectangle(
+        [pad + 3, pad + 3, S - pad - 3, S - pad - 3],
+        radius=radius - 2,
+        outline=(255, 255, 255, 78),
+        width=8,
+    )
+    # Soft top sheen
+    sheen_mask = Image.new("L", (S, S), 0)
+    ImageDraw.Draw(sheen_mask).ellipse([pad - 30, pad - 150, S - pad + 30, C - 10], fill=48)
+    sheen = Image.new("RGBA", (S, S), (255, 255, 255, 0))
+    sheen.paste(Image.new("RGBA", (S, S), (255, 255, 255, 255)), (0, 0), sheen_mask)
+    clipped_sheen = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    clipped_sheen.paste(sheen, (0, 0), mask)
+    img.alpha_composite(clipped_sheen)
+    img.alpha_composite(rim)
+    return img
+
+
+def rounded_polygon(points, corner_r=26):
+    """Generate smooth rounded polygon vertex list."""
+    out = []
+    n = len(points)
+    for i in range(n):
+        p0 = points[(i - 1) % n]
+        p1 = points[i]
+        p2 = points[(i + 1) % n]
+        v1 = (p0[0] - p1[0], p0[1] - p1[1])
+        v2 = (p2[0] - p1[0], p2[1] - p1[1])
+        l1 = math.hypot(*v1) or 1
+        l2 = math.hypot(*v2) or 1
+        r = min(corner_r, l1 * 0.42, l2 * 0.42)
+        a = (p1[0] + v1[0] / l1 * r, p1[1] + v1[1] / l1 * r)
+        b = (p1[0] + v2[0] / l2 * r, p1[1] + v2[1] / l2 * r)
+        for step in range(9):
+            t = step / 8
+            x = (1 - t) ** 2 * a[0] + 2 * (1 - t) * t * p1[0] + t ** 2 * b[0]
+            y = (1 - t) ** 2 * a[1] + 2 * (1 - t) * t * p1[1] + t ** 2 * b[1]
+            out.append((x, y))
+    return out
+
+
+# ---------------- STATIC ICONS ----------------
+
+def icon_play():
+    img = new_canvas()
+    d = ImageDraw.Draw(img)
+    pts = rounded_polygon([(148, 88), (412, 256), (148, 424)], corner_r=40)
+    d.polygon(pts, fill=WHITE)
+    return img
+
+
+def icon_pause():
+    img = new_canvas()
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle([128, 96, 224, 416], radius=34, fill=WHITE)
+    d.rounded_rectangle([288, 96, 384, 416], radius=34, fill=WHITE)
+    return img
+
+
+def icon_skip():
+    img = new_canvas()
+    d = ImageDraw.Draw(img)
+    pts = rounded_polygon([(92, 102), (324, 256), (92, 410)], corner_r=34)
+    d.polygon(pts, fill=WHITE)
+    d.rounded_rectangle([356, 106, 422, 406], radius=28, fill=WHITE)
+    return img
+
+
+def icon_prev():
+    return icon_skip().transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+
+
+def icon_fwd():
+    img = new_canvas()
+    d = ImageDraw.Draw(img)
+    p1 = rounded_polygon([(64, 118), (258, 256), (64, 394)], corner_r=28)
+    p2 = rounded_polygon([(252, 118), (448, 256), (252, 394)], corner_r=28)
+    d.polygon(p1, fill=WHITE)
+    d.polygon(p2, fill=WHITE)
+    return img
+
+
+def icon_rew():
+    return icon_fwd().transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+
+
+def icon_stop():
+    mask = Image.new("L", (S, S), 0)
+    ImageDraw.Draw(mask).rounded_rectangle([112, 112, 400, 400], radius=56, fill=255)
+    return apply_gradient_mask(mask, CRIMSON_HI, CRIMSON)
+
+
+def icon_loop():
+    img = new_canvas()
+    d = ImageDraw.Draw(img)
+    w = 40
+    r = 46
+    # Top rail going right with smooth rounded left corner
+    pts_top = [(108, 240)]
+    for i in range(13):
+        ang = math.radians(180 + i * (90 / 12))
+        pts_top.append((108 + r + math.cos(ang) * r, 146 + r + math.sin(ang) * r))
+    pts_top.append((356, 146))
+    round_line(d, pts_top, w, WHITE)
+    d.polygon(rounded_polygon([(326, 76), (424, 146), (326, 216)], corner_r=14), fill=WHITE)
+
+    # Bottom rail going left with smooth rounded right corner
+    pts_bot = [(404, 272)]
+    for i in range(13):
+        ang = math.radians(0 + i * (90 / 12))
+        pts_bot.append((404 - r + math.cos(ang) * r, 366 - r + math.sin(ang) * r))
+    pts_bot.append((156, 366))
+    round_line(d, pts_bot, w, WHITE)
+    d.polygon(rounded_polygon([(186, 296), (88, 366), (186, 436)], corner_r=14), fill=WHITE)
+    return img
+
+
+def icon_shuffle():
+    img = new_canvas()
+    d = ImageDraw.Draw(img)
+    w = 40
+    # First curve (top-left -> bottom-right)
+    round_line(d, [(78, 152), (176, 152), (318, 360), (394, 360)], w, WHITE)
+    # Subtle gap behind crossing
+    d.line([(204, 316), (288, 192)], fill=(0, 0, 0, 0), width=w + 26)
+    # Second curve (bottom-left -> top-right)
+    round_line(d, [(78, 360), (176, 360), (318, 152), (394, 152)], w, WHITE)
+    # Arrow heads
+    d.polygon(rounded_polygon([(346, 88), (440, 152), (346, 216)], corner_r=12), fill=WHITE)
+    d.polygon(rounded_polygon([(346, 296), (440, 360), (346, 424)], corner_r=12), fill=WHITE)
+    return img
+
+
+def icon_autoplay():
+    mask = Image.new("L", (S, S), 0)
+    d = ImageDraw.Draw(mask)
+    pts = []
+    for i in range(180):
+        t = (i / 180) * math.tau
+        denom = 1 + math.sin(t) ** 2
+        x = C + 178 * math.cos(t) / denom
+        y = C + 178 * math.sin(t) * math.cos(t) / denom * 1.18
+        pts.append((x, y))
+    for i in range(len(pts)):
+        x, y = pts[i]
+        d.ellipse([x - 24, y - 24, x + 24, y + 24], fill=255)
+    return apply_gradient_mask(mask, EMERALD_HI, EMERALD)
+
+
+def _round_arc(draw, cx, cy, r, start_deg, end_deg, width, fill):
+    pts = []
+    steps = max(24, int(abs(end_deg - start_deg)))
+    for i in range(steps + 1):
+        ang = math.radians(start_deg + (end_deg - start_deg) * (i / steps))
+        pts.append((cx + math.cos(ang) * r, cy + math.sin(ang) * r))
+    round_line(draw, pts, width, fill)
+
+
+def icon_volume_up():
+    img = new_canvas()
+    d = ImageDraw.Draw(img)
+    # Speaker body shifted slightly left for balanced breathing room
+    d.rounded_rectangle([54, 188, 148, 324], radius=24, fill=WHITE)
+    d.polygon(rounded_polygon([(112, 192), (242, 98), (242, 414), (112, 320)], corner_r=22), fill=WHITE)
+    # Smooth rounded wave arcs
+    _round_arc(d, 224, 256, 86, -46, 46, 34, WHITE)
+    _round_arc(d, 224, 256, 162, -48, 48, 34, WHITE)
+    return img
+
+
+def icon_volume_mute():
+    img = new_canvas()
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle([68, 188, 166, 324], radius=24, fill=WHITE)
+    d.polygon(rounded_polygon([(128, 192), (258, 96), (258, 416), (128, 320)], corner_r=22), fill=WHITE)
+    round_line(d, [(316, 196), (434, 316)], 38, (*CRIMSON_HI, 255))
+    round_line(d, [(434, 196), (316, 316)], 38, (*CRIMSON_HI, 255))
+    return img
+
+
+def icon_queue():
+    img = new_canvas()
+    d = ImageDraw.Draw(img)
+    round_line(d, [(86, 134), (424, 134)], 42, WHITE)
+    round_line(d, [(86, 256), (424, 256)], 42, WHITE)
+    round_line(d, [(86, 378), (272, 378)], 42, WHITE)
+    d.polygon(rounded_polygon([(322, 312), (436, 378), (322, 444)], corner_r=14), fill=(*EMERALD_HI, 255))
+    return img
+
+
+def icon_lyrics():
+    img = new_canvas()
+    d = ImageDraw.Draw(img)
+    # Mic capsule (gradient violet)
+    mic_mask = Image.new("L", (S, S), 0)
+    ImageDraw.Draw(mic_mask).rounded_rectangle([182, 66, 330, 290], radius=74, fill=255)
+    img.alpha_composite(apply_gradient_mask(mic_mask, VIOLET_HI, VIOLET))
+    # Subtle grille lines
+    for y in (134, 174, 214):
+        d.line([(216, y), (296, y)], fill=(255, 255, 255, 95), width=12)
+    # U-cradle & stand
+    d.arc([124, 128, 388, 362], 0, 180, fill=WHITE, width=36)
+    round_line(d, [(256, 360), (256, 442)], 36, WHITE)
+    round_line(d, [(172, 442), (340, 442)], 36, WHITE)
+    return img
+
+
+def icon_deck():
+    img = new_canvas()
+    d = ImageDraw.Draw(img)
+    cols = [(122, 198, EMERALD_HI), (256, 318, VIOLET_HI), (390, 152, SKY_HI)]
+    for x, knob_y, col in cols:
+        round_line(d, [(x, 96), (x, 416)], 30, (255, 255, 255, 195))
+        d.ellipse([x - 52, knob_y - 52, x + 52, knob_y + 52], fill=(*col, 255), outline=WHITE, width=14)
+    return img
+
+
+def icon_heart():
+    mask = Image.new("L", (S, S), 0)
+    d = ImageDraw.Draw(mask)
+    pts = []
+    for i in range(240):
+        t = (i / 240) * math.tau
+        x = 16 * math.sin(t) ** 3
+        y = 13 * math.cos(t) - 5 * math.cos(2 * t) - 2 * math.cos(3 * t) - math.cos(4 * t)
+        pts.append((C + x * 12.2, C - y * 12.2 - 14))
+    d.polygon(pts, fill=255)
+    img = apply_gradient_mask(mask, ROSE_HI, ROSE)
+    # Glossy highlight
+    shine = new_canvas()
+    ImageDraw.Draw(shine).ellipse([130, 134, 212, 192], fill=(255, 255, 255, 95))
+    shine = shine.filter(ImageFilter.GaussianBlur(10))
+    clipped = new_canvas()
+    clipped.paste(shine, (0, 0), mask)
+    img.alpha_composite(clipped)
+    return img
+
+
+def icon_folder():
+    img = new_canvas()
+    tab_mask = Image.new("L", (S, S), 0)
+    td = ImageDraw.Draw(tab_mask)
+    td.rounded_rectangle([58, 108, 256, 232], radius=34, fill=255)
+    td.rounded_rectangle([58, 152, 454, 416], radius=48, fill=255)
+    img.alpha_composite(apply_gradient_mask(tab_mask, VIOLET_HI, VIOLET))
+    front = Image.new("L", (S, S), 0)
+    ImageDraw.Draw(front).rounded_rectangle([58, 206, 454, 416], radius=48, fill=255)
+    f_col = apply_gradient_mask(front, mix(VIOLET_HI, (255, 255, 255), 0.16), mix(VIOLET, (20, 20, 35), 0.15))
+    img.alpha_composite(f_col)
+    # Top rim on flap
+    ImageDraw.Draw(img).line([(106, 212), (406, 212)], fill=(255, 255, 255, 90), width=8)
+    return img
+
+
+def icon_clock():
+    img = new_canvas()
+    d = ImageDraw.Draw(img)
+    d.ellipse([68, 68, 444, 444], outline=WHITE, width=38)
+    round_line(d, [(256, 154), (256, 260), (344, 304)], 38, (*SKY_HI, 255))
+    return img
+
+
+def icon_home():
+    img = new_canvas()
+    d = ImageDraw.Draw(img)
+    # House roof + body filled cleanly
+    body = rounded_polygon([(112, 234), (256, 114), (400, 234), (400, 424), (112, 424)], corner_r=28)
+    d.polygon(body, fill=WHITE)
+    # Doorway cutout
+    d.rounded_rectangle([212, 294, 300, 428], radius=24, fill=(0, 0, 0, 0))
+    # Crisp roof accent overhang
+    round_line(d, [(66, 248), (256, 86), (446, 248)], 42, (*VIOLET_HI, 255))
+    return img
+
+
+def icon_search():
+    img = new_canvas()
+    d = ImageDraw.Draw(img)
+    d.ellipse([76, 76, 336, 336], outline=WHITE, width=42)
+    round_line(d, [(304, 304), (426, 426)], 46, (*SKY_HI, 255))
+    return img
+
+
+def icon_leave():
+    img = new_canvas()
+    d = ImageDraw.Draw(img)
+    # Door frame (left C-bracket)
+    round_line(d, [(262, 92), (108, 92), (108, 420), (262, 420)], 38, WHITE)
+    # Exit arrow pointing right
+    round_line(d, [(212, 256), (402, 256)], 38, (*CRIMSON_HI, 255))
+    round_line(d, [(334, 174), (422, 256), (334, 338)], 38, (*CRIMSON_HI, 255))
+    return img
+
+
+def icon_robot():
+    img = badge_base(VIOLET_HI, mix(VIOLET, OBSIDIAN_LO, 0.35), pad=52, radius=118)
+    d = ImageDraw.Draw(img)
+    # Antenna
+    round_line(d, [(256, 108), (256, 168)], 24, WHITE)
+    d.ellipse([226, 72, 286, 128], fill=(*CYAN, 255), outline=WHITE, width=8)
+    # Head visor
+    d.rounded_rectangle([128, 168, 384, 368], radius=68, fill=WHITE)
+    d.rounded_rectangle([158, 206, 354, 326], radius=44, fill=(*OBSIDIAN, 255))
+    # Glowing eyes
+    d.ellipse([190, 236, 240, 294], fill=(*CYAN, 255))
+    d.ellipse([272, 236, 322, 294], fill=(*CYAN, 255))
+    # Side ear nubs
+    d.rounded_rectangle([94, 232, 134, 304], radius=16, fill=WHITE_SOFT)
+    d.rounded_rectangle([378, 232, 418, 304], radius=16, fill=WHITE_SOFT)
+    return img
+
+
+def _four_point_star(draw, cx, cy, r_outer, r_inner, fill):
+    pts = []
+    for i in range(8):
+        ang = i * (math.pi / 4) - math.pi / 2
+        r = r_outer if i % 2 == 0 else r_inner
+        pts.append((cx + math.cos(ang) * r, cy + math.sin(ang) * r))
+    # Smooth curved star via quadratic-ish sampling
+    smooth = []
+    for i in range(8):
+        p0 = pts[(i - 1) % 8]
+        p1 = pts[i]
+        p2 = pts[(i + 1) % 8]
+        t_start = (p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2
+        t_end = (p1[0] + p2[0]) / 2, (p1[1] + p2[1]) / 2
+        for k in range(10):
+            t = k / 10
+            x = (1 - t) ** 2 * t_start[0] + 2 * (1 - t) * t * p1[0] + t ** 2 * t_end[0]
+            y = (1 - t) ** 2 * t_start[1] + 2 * (1 - t) * t * p1[1] + t ** 2 * t_end[1]
+            smooth.append((x, y))
+    draw.polygon(smooth, fill=fill)
+
+
+def icon_sparkles():
+    mask = Image.new("L", (S, S), 0)
+    d = ImageDraw.Draw(mask)
+    _four_point_star(d, 226, 276, 174, 52, 255)
+    _four_point_star(d, 386, 134, 82, 24, 255)
+    _four_point_star(d, 396, 366, 52, 16, 255)
+    return apply_gradient_mask(mask, GOLD_HI, VIOLET_HI)
+
+
+def icon_help():
+    img = badge_base(SKY_HI, mix(SKY, (30, 64, 175), 0.45), pad=52, radius=204)
+    d = ImageDraw.Draw(img)
+    # Smooth question mark drawn with rounded polyline arcs
+    _round_arc(d, 256, 198, 66, 185, 395, 44, WHITE)
+    # Graceful elbow from arc right edge (310, 236) down to stem (256, 310)
+    round_line(d, [(310, 236), (256, 282), (256, 312)], 44, WHITE)
+    d.ellipse([228, 354, 284, 410], fill=WHITE)
+    return img
+
+
+def icon_shield():
+    img = new_canvas()
+    outer_mask = Image.new("L", (S, S), 0)
+    pts = [
+        (256, 44),
+        (434, 112),
+        (422, 266),
+        (366, 384),
+        (256, 466),
+        (146, 384),
+        (90, 266),
+        (78, 112),
+    ]
+    ImageDraw.Draw(outer_mask).polygon(rounded_polygon(pts, corner_r=30), fill=255)
+    img.alpha_composite(apply_gradient_mask(outer_mask, VIOLET_HI, mix(VIOLET, OBSIDIAN_LO, 0.3)))
+    # Crisp white rim & check
+    d = ImageDraw.Draw(img)
+    d.line(rounded_polygon(pts, corner_r=30) + [rounded_polygon(pts, corner_r=30)[0]], fill=(255, 255, 255, 110), width=12)
+    round_line(d, [(172, 254), (232, 316), (344, 196)], 44, WHITE)
+    return img
+
+
+def icon_crown():
+    mask = Image.new("L", (S, S), 0)
+    pts = [
+        (68, 168),
+        (164, 252),
+        (256, 108),
+        (348, 252),
+        (444, 168),
+        (414, 382),
+        (98, 382),
+    ]
+    ImageDraw.Draw(mask).polygon(rounded_polygon(pts, corner_r=20), fill=255)
+    img = apply_gradient_mask(mask, GOLD_HI, mix(AMBER, (180, 90, 0), 0.35))
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle([94, 396, 418, 434], radius=19, fill=(*AMBER_HI, 255))
+    # Jewel dots
+    for cx, cy, r in ((68, 160, 26), (256, 98, 30), (444, 160, 26)):
+        d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(*GOLD_HI, 255))
+    return img
+
+
+def icon_kick():
+    img = badge_base(AMBER_HI, mix(AMBER, (180, 70, 0), 0.25), pad=52, radius=118)
+    d = ImageDraw.Draw(img)
+    # Clean rounded user silhouette
+    d.ellipse([156, 134, 264, 242], fill=WHITE)
+    d.rounded_rectangle([112, 262, 308, 386], radius=62, fill=WHITE)
+    # Exit arrow
+    round_line(d, [(320, 256), (402, 256)], 30, WHITE)
+    round_line(d, [(362, 210), (408, 256), (362, 302)], 30, WHITE)
+    return img
+
+
+def icon_ban():
+    img = new_canvas()
+    d = ImageDraw.Draw(img)
+    d.ellipse([66, 66, 446, 446], outline=(*CRIMSON_HI, 255), width=54)
+    round_line(d, [(140, 140), (372, 372)], 54, (*CRIMSON, 255))
+    return img
+
+
+def icon_lock():
+    img = badge_base(AMBER_HI, mix(AMBER, (190, 80, 0), 0.2), pad=52, radius=118)
+    d = ImageDraw.Draw(img)
+    d.arc([172, 118, 340, 286], 180, 360, fill=WHITE, width=38)
+    d.rounded_rectangle([140, 214, 372, 396], radius=42, fill=WHITE)
+    d.ellipse([232, 272, 280, 320], fill=(*OBSIDIAN, 255))
+    d.rounded_rectangle([244, 302, 268, 352], radius=10, fill=(*OBSIDIAN, 255))
+    return img
+
+
+def icon_unlock():
+    img = badge_base(EMERALD_HI, mix(EMERALD, (10, 100, 50), 0.25), pad=52, radius=118)
+    d = ImageDraw.Draw(img)
+    # Open shackle swung right
+    d.arc([226, 110, 392, 272], 180, 360, fill=WHITE, width=36)
+    round_line(d, [(244, 190), (244, 224)], 36, WHITE)
+    d.rounded_rectangle([126, 222, 358, 400], radius=42, fill=WHITE)
+    d.ellipse([218, 280, 266, 328], fill=(*OBSIDIAN, 255))
+    d.rounded_rectangle([230, 310, 254, 360], radius=10, fill=(*OBSIDIAN, 255))
+    return img
+
+
+def icon_key():
+    img = new_canvas()
+    d = ImageDraw.Draw(img)
+    # Ring head
+    d.ellipse([74, 154, 274, 354], outline=(*GOLD_HI, 255), width=46)
+    # Shaft + teeth
+    round_line(d, [(254, 254), (432, 254)], 46, (*GOLD_HI, 255))
+    round_line(d, [(352, 254), (352, 338)], 40, (*GOLD, 255))
+    round_line(d, [(416, 254), (416, 322)], 40, (*GOLD, 255))
+    return img
+
+
+STATIC_BUILDERS = {
+    "ml_play": icon_play,
+    "ml_pause": icon_pause,
+    "ml_prev": icon_prev,
+    "ml_skip": icon_skip,
+    "ml_rew": icon_rew,
+    "ml_fwd": icon_fwd,
+    "ml_stop": icon_stop,
+    "ml_loop": icon_loop,
+    "ml_shuffle": icon_shuffle,
+    "ml_autoplay": icon_autoplay,
+    "ml_volume_up": icon_volume_up,
+    "ml_volume_mute": icon_volume_mute,
+    "ml_queue": icon_queue,
+    "ml_lyrics": icon_lyrics,
+    "ml_deck": icon_deck,
+    "ml_heart": icon_heart,
+    "ml_folder": icon_folder,
+    "ml_clock": icon_clock,
+    "ml_home": icon_home,
+    "ml_search": icon_search,
+    "ml_leave": icon_leave,
+    "ml_robot": icon_robot,
+    "ml_sparkles": icon_sparkles,
+    "ml_help": icon_help,
+    "ml_shield": icon_shield,
+    "ml_crown": icon_crown,
+    "ml_kick": icon_kick,
+    "ml_ban": icon_ban,
+    "ml_lock": icon_lock,
+    "ml_unlock": icon_unlock,
+    "ml_key": icon_key,
+}
+
+
+# ---------------- ANIMATED GIF ICONS ----------------
+
+def save_transparent_gif(frames_rgba, path: Path, duration_ms=75):
+    """Save RGBA frames as a crisp transparent animated GIF well under 256 KiB."""
+    pal_frames = []
+    for im in frames_rgba:
+        small = downscale(im)
+        alpha = small.getchannel("A")
+        rgb = small.convert("RGB")
+        # Quantize to 255 colors leaving slot 255 for transparent
+        p = rgb.quantize(colors=255, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
+        mask = Image.eval(alpha, lambda a: 255 if a < 110 else 0)
+        p.paste(255, mask=mask)
+        p.info["transparency"] = 255
+        p.info["disposal"] = 2
+        pal_frames.append(p)
+    pal_frames[0].save(
+        path,
+        format="GIF",
+        save_all=True,
+        append_images=pal_frames[1:],
+        duration=duration_ms,
+        loop=0,
+        transparency=255,
+        disposal=2,
+        optimize=True,
+    )
+    size = path.stat().st_size
+    assert size < 256 * 1024, f"{path.name} exceeded 256 KiB: {size} bytes"
+
+
+def anim_equalizer():
+    frames = []
+    n_frames = 12
+    phases = (0.0, 1.5, 3.0, 4.4)
+    bar_w = 64
+    gap = 38
+    start_x = (S - (4 * bar_w + 3 * gap)) // 2
+    base_y = 434
+    for f in range(n_frames):
+        theta = (f / n_frames) * math.tau
+        img = new_canvas()
+        d = ImageDraw.Draw(img)
+        for i, ph in enumerate(phases):
+            h = int(112 + 258 * (0.5 + 0.5 * math.sin(theta + ph)))
+            x = start_x + i * (bar_w + gap)
+            col = mix(EMERALD, EMERALD_HI, i / 3)
+            d.rounded_rectangle([x, base_y - h, x + bar_w, base_y], radius=bar_w // 2, fill=(*col, 255))
+        frames.append(img)
+    return frames, 70
+
+
+def anim_vinyl_spin():
+    frames = []
+    n_frames = 16
+    for f in range(n_frames):
+        ang = (f / n_frames) * 360.0
+        img = new_canvas()
+        d = ImageDraw.Draw(img)
+        # Vinyl outer body
+        d.ellipse([36, 36, 476, 476], fill=(22, 24, 34, 255), outline=(255, 255, 255, 190), width=10)
+        # Grooves
+        for r in (194, 168, 142):
+            d.ellipse([C - r, C - r, C + r, C + r], outline=(255, 255, 255, 48), width=4)
+        # Rotating specular highlights
+        for start in (ang, ang + 180):
+            d.arc([78, 78, 434, 434], start, start + 48, fill=(*VIOLET_HI, 220), width=26)
+        # Center label
+        d.ellipse([C - 94, C - 94, C + 94, C + 94], fill=(*EMERALD, 255), outline=WHITE, width=10)
+        # Label marker notch so rotation is unmistakable
+        rad = math.radians(ang)
+        nx = C + math.cos(rad) * 58
+        ny = C + math.sin(rad) * 58
+        d.ellipse([nx - 16, ny - 16, nx + 16, ny + 16], fill=WHITE)
+        # Spindle
+        d.ellipse([C - 26, C - 26, C + 26, C + 26], fill=(16, 17, 24, 255), outline=WHITE, width=6)
+        frames.append(img)
+    return frames, 65
+
+
+def anim_live_dot():
+    frames = []
+    n_frames = 12
+    for f in range(n_frames):
+        p = f / n_frames
+        img = new_canvas()
+        d = ImageDraw.Draw(img)
+        ring_r = int(124 + p * 108)
+        ring_w = max(10, int(30 * (1.0 - p * 0.62)))
+        ring_col = mix(CRIMSON_HI, (150, 50, 55), p * 0.55)
+        if p < 0.88:
+            d.ellipse(
+                [C - ring_r, C - ring_r, C + ring_r, C + ring_r],
+                outline=(*ring_col, 255),
+                width=ring_w,
+            )
+        core_r = int(80 + 10 * math.sin(p * math.tau))
+        d.ellipse([C - core_r, C - core_r, C + core_r, C + core_r], fill=(*CRIMSON, 255))
+        d.ellipse([C - core_r // 2, C - core_r // 2 - 10, C + 6, C - 6], fill=(255, 190, 190, 255))
+        frames.append(img)
+    return frames, 80
+
+
+def anim_loading():
+    frames = []
+    n_frames = 12
+    for f in range(n_frames):
+        start = (f / n_frames) * 360.0
+        img = new_canvas()
+        d = ImageDraw.Draw(img)
+        d.ellipse([76, 76, 436, 436], outline=(98, 102, 118, 255), width=42)
+        _round_arc(d, C, C, 159, start, start + 112, 42, (*VIOLET_HI, 255))
+        frames.append(img)
+    return frames, 65
+
+
+ANIM_BUILDERS = {
+    "ml_equalizer": anim_equalizer,
+    "ml_vinyl_spin": anim_vinyl_spin,
+    "ml_live_dot": anim_live_dot,
+    "ml_loading": anim_loading,
+}
+
+
+def load_font(size, bold=False):
+    candidates = [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf" if bold else "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf" if bold else "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+    ]
+    for p in candidates:
+        if Path(p).exists():
+            return ImageFont.truetype(p, size)
+    return ImageFont.load_default()
+
+
+def build_preview_sheet(items, out_path: Path):
+    """Render a Discord dark-mode contact sheet (#313338 + #2B2D31) with 64px + 24px previews."""
+    cols = 5
+    rows = math.ceil(len(items) / cols)
+    cell_w, cell_h = 200, 148
+    pad = 28
+    header_h = 92
+    W = pad * 2 + cols * cell_w
+    H = header_h + pad + rows * cell_h + pad
+
+    sheet = Image.new("RGBA", (W, H), (30, 31, 34, 255))
+    d = ImageDraw.Draw(sheet)
+    title_font = load_font(28, bold=True)
+    sub_font = load_font(15, bold=False)
+    lbl_font = load_font(13, bold=True)
+    tag_font = load_font(10, bold=True)
+
+    d.text((pad, 24), "Mini Luffy — Studio Glass Vinyl Emoji Pack", font=title_font, fill=(248, 250, 252, 255))
+    d.text(
+        (pad, 60),
+        f"{len(items)} custom Discord Application Emojis  •  128×128 px  •  Transparent PNG + Animated GIF (<256 KiB)",
+        font=sub_font,
+        fill=(148, 155, 164, 255),
+    )
+
+    for idx, (name, icon_rgba, is_anim) in enumerate(items):
+        r, c = divmod(idx, cols)
+        x = pad + c * cell_w + 6
+        y = header_h + r * cell_h + 6
+        w, h = cell_w - 12, cell_h - 12
+        # Discord card bg (#313338)
+        d.rounded_rectangle([x, y, x + w, y + h], radius=14, fill=(49, 51, 56, 255), outline=(66, 69, 75, 255), width=1)
+        # Main 64px preview
+        big = icon_rgba.resize((64, 64), Image.Resampling.LANCZOS)
+        sheet.alpha_composite(big, (x + 28, y + 20))
+        # Chat-size 24px preview on Discord button surface (#4E5058)
+        d.rounded_rectangle([x + 114, y + 32, x + 154, y + 72], radius=8, fill=(78, 80, 88, 255))
+        small = icon_rgba.resize((24, 24), Image.Resampling.LANCZOS)
+        sheet.alpha_composite(small, (x + 122, y + 40))
+        # GIF badge
+        if is_anim:
+            d.rounded_rectangle([x + w - 42, y + 8, x + w - 8, y + 26], radius=6, fill=(29, 185, 84, 255))
+            d.text((x + w - 34, y + 11), "GIF", font=tag_font, fill=(255, 255, 255, 255))
+        # Label
+        d.text((x + 14, y + 102), f":{name}:", font=lbl_font, fill=(226, 232, 240, 255))
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    sheet.convert("RGB").save(out_path, format="PNG", optimize=True)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--preview", type=Path, default=None, help="Optional path for dark-mode contact sheet PNG")
+    args = parser.parse_args()
+
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    preview_items = []
+    files = []
+
+    for name, fn in ANIM_BUILDERS.items():
+        frames, dur = fn()
+        out_path = OUT_DIR / f"{name}.gif"
+        save_transparent_gif(frames, out_path, duration_ms=dur)
+        files.append(out_path)
+        preview_items.append((name, downscale(frames[2]), True))
+        print(f"  [GIF] {out_path.name:<22} {out_path.stat().st_size / 1024:6.1f} KiB")
+
+    for name, fn in STATIC_BUILDERS.items():
+        im = fn()
+        out_path = OUT_DIR / f"{name}.png"
+        downscale(im).save(out_path, format="PNG", optimize=True)
+        files.append(out_path)
+        preview_items.append((name, downscale(im), False))
+        print(f"  [PNG] {out_path.name:<22} {out_path.stat().st_size / 1024:6.1f} KiB")
+
+    with zipfile.ZipFile(ZIP_PATH, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for f in files:
+            zf.write(f, arcname=f.name)
+    print(f"\nBuilt {len(files)} emojis -> {ZIP_PATH} ({ZIP_PATH.stat().st_size / 1024:.1f} KiB)")
+
+    if args.preview:
+        build_preview_sheet(preview_items, args.preview)
+        print(f"Preview sheet -> {args.preview}")
+
+
+if __name__ == "__main__":
+    main()
