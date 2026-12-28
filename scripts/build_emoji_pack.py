@@ -701,11 +701,88 @@ def anim_loading():
     return frames, 65
 
 
+def anim_note_float():
+    """Floating beamed eighth notes gently bobbing in Studio Emerald -> Violet."""
+    frames = []
+    n_frames = 12
+    for f in range(n_frames):
+        theta = (f / n_frames) * math.tau
+        bob = int(32 * math.sin(theta))
+        tilt = int(16 * math.cos(theta))
+        img = new_canvas()
+        d = ImageDraw.Draw(img)
+        # Beamed pair of eighth notes
+        l_cx, l_cy = 160, 344 + bob
+        r_cx, r_cy = 344, 316 + bob + tilt // 2
+        stem_top_l = 126 + bob
+        stem_top_r = 98 + bob + tilt // 2
+        col_beam = mix(EMERALD_HI, VIOLET_HI, 0.5 + 0.5 * math.sin(theta))
+        # Stems
+        round_line(d, [(l_cx + 42, l_cy - 10), (l_cx + 42, stem_top_l)], 36, WHITE)
+        round_line(d, [(r_cx + 42, r_cy - 10), (r_cx + 42, stem_top_r)], 36, WHITE)
+        # Top beam (glowing accent)
+        round_line(d, [(l_cx + 42, stem_top_l), (r_cx + 42, stem_top_r)], 44, (*col_beam, 255))
+        round_line(d, [(l_cx + 42, stem_top_l + 62), (r_cx + 42, stem_top_r + 62)], 26, (*EMERALD, 255))
+        # Tilted oval noteheads
+        d.ellipse([l_cx - 64, l_cy - 48, l_cx + 58, l_cy + 46], fill=(*EMERALD_HI, 255))
+        d.ellipse([r_cx - 64, r_cy - 48, r_cx + 58, r_cy + 46], fill=(*VIOLET_HI, 255))
+        frames.append(img)
+    return frames, 75
+
+
+def anim_lyric_pulse():
+    """Sleek 3-bar bouncing lyric cursor in Violet -> Cyan (sits beside active lyric line)."""
+    frames = []
+    n_frames = 12
+    phases = (0.0, 2.0, 4.0)
+    bar_w = 78
+    gap = 46
+    start_x = (S - (3 * bar_w + 2 * gap)) // 2
+    for f in range(n_frames):
+        theta = (f / n_frames) * math.tau
+        img = new_canvas()
+        d = ImageDraw.Draw(img)
+        for i, ph in enumerate(phases):
+            amp = 0.5 + 0.5 * math.sin(theta + ph)
+            h = int(118 + 250 * amp)
+            y1 = C - h // 2
+            y2 = C + h // 2
+            x = start_x + i * (bar_w + gap)
+            col = mix(VIOLET_HI, CYAN, i / 2)
+            d.rounded_rectangle([x, y1, x + bar_w, y2], radius=bar_w // 2, fill=(*col, 255))
+        frames.append(img)
+    return frames, 70
+
+
+def anim_sparkle_anim():
+    """Twinkling 4-point sparkles alternating Gold <-> Violet."""
+    frames = []
+    n_frames = 12
+    for f in range(n_frames):
+        theta = (f / n_frames) * math.tau
+        s1 = 0.82 + 0.22 * math.sin(theta)
+        s2 = 0.65 + 0.35 * math.sin(theta + 2.1)
+        s3 = 0.55 + 0.45 * math.sin(theta + 4.2)
+        mask = Image.new("L", (S, S), 0)
+        d = ImageDraw.Draw(mask)
+        _four_point_star(d, 218, 274, int(172 * s1), int(50 * s1), 255)
+        _four_point_star(d, 386, 134, int(86 * s2), int(25 * s2), 255)
+        _four_point_star(d, 398, 368, int(62 * s3), int(18 * s3), 255)
+        t_col = 0.5 + 0.5 * math.sin(theta)
+        c_top = mix(GOLD_HI, CYAN, t_col * 0.45)
+        c_bot = mix(VIOLET_HI, GOLD, t_col * 0.35)
+        frames.append(apply_gradient_mask(mask, c_top, c_bot))
+    return frames, 75
+
+
 ANIM_BUILDERS = {
     "ml_equalizer": anim_equalizer,
     "ml_vinyl_spin": anim_vinyl_spin,
     "ml_live_dot": anim_live_dot,
     "ml_loading": anim_loading,
+    "ml_note_float": anim_note_float,
+    "ml_lyric_pulse": anim_lyric_pulse,
+    "ml_sparkle_anim": anim_sparkle_anim,
 }
 
 

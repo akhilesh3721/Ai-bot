@@ -65,6 +65,9 @@ CONFIG_KEY_MAP = {
     "search": "ml_search",
     "sparkles": "ml_sparkles",
     "loading": "ml_loading",
+    "note_float": "ml_note_float",
+    "lyric_pulse": "ml_lyric_pulse",
+    "sparkle_anim": "ml_sparkle_anim",
 }
 
 

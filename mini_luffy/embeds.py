@@ -152,7 +152,7 @@ def text_embed(content, color=None):
         ) + _custom_emoji_tuple(
             "playbuttton", "pause", "prev", "rew", "fwd", "loop", "shuffle",
             "autoplay", "volume_mute", "musicplayer", "vinyl", "recordbutton",
-            "volumeup", "openeddooraperture",
+            "volumeup", "openeddooraperture", "note_float", "lyric_pulse",
         )
         info_prefixes = ("🔎", "🔍", "ℹ️", "📋", "📝", "🧠", "🧹") + _custom_emoji_tuple(
             "help", "robot", "settings", "openfolder", "clock", "queue", "lyrics", "search",
@@ -171,7 +171,7 @@ def text_embed(content, color=None):
             color = ACCENT_COOK
         elif content.startswith(("🌿",)):
             color = ACCENT_CHILL
-        elif content.startswith(("🏆", "⭐", "✨") + _custom_emoji_tuple("crown", "heart", "sparkles")):
+        elif content.startswith(("🏆", "⭐", "✨") + _custom_emoji_tuple("crown", "heart", "sparkles", "sparkle_anim")):
             color = ACCENT_GOLD
         else:
             color = DEFAULT_EMBED_COLOR

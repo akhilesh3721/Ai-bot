@@ -88,6 +88,9 @@ EMOJI = {
     "search": "🔍",
     "sparkles": "✨",
     "loading": "⏳",
+    "note_float": "🎶",
+    "lyric_pulse": "▸",
+    "sparkle_anim": "✨",
 }
 
 CHANNELS_FILE = "allowed_channels.json"
