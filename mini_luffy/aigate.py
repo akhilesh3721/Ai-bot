@@ -80,7 +80,7 @@ def _can_manage(ctx):
     return bool(guild and perms and getattr(perms, "manage_guild", False))
 
 
-@bot.command(name="aicode")
+@bot.command(name="aicode", with_app_command=False)
 async def aicode(ctx, uses: int = 1):
     if not _is_owner(ctx) or ctx.guild is None:
         return
@@ -146,7 +146,7 @@ async def unlockai(ctx, code: str = None):
     _save()
     await ctx.send(f"{EMOJI['unlock']} **AI unlocked** on this server. Mention me or reply to me to chat.")
 
-@bot.command(name="lockai")
+@bot.command(name="lockai", with_app_command=False)
 async def lockai(ctx, guild_id: int = None):
     if not _is_owner(ctx):
         return
@@ -157,7 +157,7 @@ async def lockai(ctx, guild_id: int = None):
     _save()
     await ctx.send(f"{EMOJI['lockx']} AI locked for `{target}`.")
 
-@bot.command(name="ailist")
+@bot.command(name="ailist", with_app_command=False)
 async def ailist(ctx):
     if not _is_owner(ctx):
         return
@@ -183,7 +183,7 @@ async def ailist(ctx):
     embed.set_footer(text=f"{EMOJI['permission']} Unused unlock codes: {len(_data['codes'])}")
     await ctx.send(embed=embed)
 
-@bot.command(name="revokecodes")
+@bot.command(name="revokecodes", with_app_command=False)
 async def revokecodes(ctx):
     if not _is_owner(ctx):
         return

@@ -145,7 +145,7 @@ async def profile(ctx):
     await ctx.send(embed=embed)
 
 
-@bot.command()
+@bot.command(with_app_command=False)
 async def setchannel(ctx):
     if ctx.author.id != OWNER_ID:
         return
@@ -167,7 +167,7 @@ async def setchannel(ctx):
     await ctx.send(f"✅ AI channel set to <#{ctx.channel.id}> for this server.")
 
 
-@bot.command()
+@bot.command(with_app_command=False)
 async def removechannel(ctx):
     if ctx.author.id != OWNER_ID:
         return
@@ -186,7 +186,7 @@ async def removechannel(ctx):
     await ctx.send("✅ Channel restriction removed for this server.")
 
 
-@bot.command()
+@bot.command(with_app_command=False)
 async def block(ctx, user: discord.User):
     if ctx.author.id != OWNER_ID:
         return
@@ -213,7 +213,7 @@ async def block_error(ctx, error):
         await command_usage_error(ctx, error)
 
 
-@bot.command()
+@bot.command(with_app_command=False)
 async def unblock(ctx, user: discord.User):
     if ctx.author.id != OWNER_ID:
         return
@@ -237,7 +237,7 @@ async def unblock_error(ctx, error):
         await command_usage_error(ctx, error)
 
 
-@bot.command()
+@bot.command(with_app_command=False)
 async def blocklist(ctx):
     if ctx.author.id != OWNER_ID:
         return
@@ -324,7 +324,7 @@ async def image(ctx, *, prompt):
 
 
 # --- OWNER: STATS ---
-@bot.command()
+@bot.command(with_app_command=False)
 async def stats(ctx):
     if ctx.author.id != OWNER_ID:
         return

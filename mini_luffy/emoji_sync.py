@@ -251,9 +251,10 @@ def sync_application_emojis(
             target[cfg_key] = markup
             applied[cfg_key] = markup
 
+    reused = max(0, len(applied) - uploaded - replaced)
     print(
         f"[Emojis] Synced {len(applied)}/{len(CONFIG_KEY_MAP)} emoji(s) "
-        f"(uploaded={uploaded}, replaced={replaced}, reused={len(existing) - replaced}, failed={failed}).",
+        f"(uploaded={uploaded}, replaced={replaced}, reused={reused}, failed={failed}).",
         flush=True,
     )
     return applied

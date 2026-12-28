@@ -204,11 +204,11 @@ async def _toggle_command(ctx, key, toggle, label, extra=""):
         return
     await ctx.send(f"✅ {label} turned **{'ON' if state['enabled'] else 'OFF'}**.")
 
-@bot.command()
+@bot.command(with_app_command=False)
 async def reactions(ctx, toggle: str = None):
     await _toggle_command(ctx, "reactions", toggle, "Situational reactions/gifs are")
 
-@bot.command()
+@bot.command(with_app_command=False)
 async def smartreact(ctx, toggle: str = None):
     await _toggle_command(
         ctx, "smart_react", toggle, "Smart (LLM-based) reactions are",
