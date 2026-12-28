@@ -29,7 +29,7 @@ from .v2 import LuffyPanel, panel_button
 async def ping(ctx):
     t0 = time.monotonic()
     gateway_ms = round(bot.latency * 1000)
-    loading = discord.Embed(title="🏓 Pinging...", description="Measuring gateway & API round-trip...", color=ACCENT_INFO)
+    loading = discord.Embed(title=f"{EMOJI['loading']} Pinging...", description="Measuring gateway & API round-trip...", color=ACCENT_INFO)
     msg = await ctx.send(embed=loading)
     api_ms = round((time.monotonic() - t0) * 1000)
 
@@ -270,7 +270,7 @@ async def remember(ctx, *, text):
 def _build_image_embed(prompt, seed, author_name):
     encoded_prompt = quote(prompt[:900], safe="")
     image_url = f"https://image.pollinations.ai/prompt/{encoded_prompt}?model=flux&width=1024&height=1024&nologo=true&seed={seed}"
-    embed = discord.Embed(title="🎨 AI Studio Render", description=f"> {prompt[:1200]}", color=ACCENT_BRAND)
+    embed = discord.Embed(title=f"{EMOJI['sparkles']} AI Studio Render", description=f"> {prompt[:1200]}", color=ACCENT_BRAND)
     embed.set_author(name=f"FLUX  •  SEED {seed}")
     embed.set_image(url=image_url)
     embed.set_footer(text=f"Requested by {author_name} • Click Regenerate for a new variation")
@@ -312,7 +312,7 @@ async def image(ctx, *, prompt):
         await ctx.send("❌ Give me a prompt to generate an image: `,image <prompt>`")
         return
     try:
-        loading = discord.Embed(title="🎨 Rendering...", description=f"> {prompt[:500]}", color=ACCENT_INFO)
+        loading = discord.Embed(title=f"{EMOJI['loading']} Rendering...", description=f"> {prompt[:500]}", color=ACCENT_INFO)
         loading.set_author(name="FLUX IMAGE STUDIO")
         msg = await ctx.send(embed=loading)
         seed = random.randint(1, 9_999_999)

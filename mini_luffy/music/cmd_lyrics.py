@@ -292,7 +292,7 @@ class FullLyricsView(LuffyPanel):
         else:
             self.embed.remove_footer()
 
-    @panel_button(label="Full Lyrics", emoji="📜", style=discord.ButtonStyle.primary)
+    @panel_button(label="Full Lyrics", emoji=EMOJI["lyrics"], style=discord.ButtonStyle.primary)
     async def full(self, interaction: discord.Interaction, button: discord.ui.Button):
         pager = LyricsPager(self.title, paginate(active(self.found)["plain"]), color=self.embed.color)
         try:

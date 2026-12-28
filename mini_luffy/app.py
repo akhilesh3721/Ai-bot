@@ -36,6 +36,8 @@ FEATURES = [
 
 
 def run():
+    from .emoji_sync import sync_application_emojis
+    sync_application_emojis()  # before FEATURES so decorators & constants get live IDs
     for name in FEATURES:
         importlib.import_module(f"{__package__}.{name}")
     install_usage_errors()

@@ -145,15 +145,17 @@ def text_embed(content, color=None):
     if color is None:
         danger_prefixes = ("❌", "🚫", "🛑", "⛔") + _custom_emoji_tuple("disabled", "banuser", "kick")
         success_prefixes = ("✅", "➕", "📬", "🎉", "🔓", "♻️") + _custom_emoji_tuple("unlock")
-        warn_prefixes = ("⏰", "⚠️", "⌛", "⏳", "🔒") + _custom_emoji_tuple("lockx", "permission")
+        warn_prefixes = ("⏰", "⚠️", "⌛", "⏳", "🔒") + _custom_emoji_tuple("lockx", "permission", "loading")
         music_prefixes = (
             "▶️", "🎵", "🎶", "🎧", "⏮️", "⏭️", "⏯️", "⏸️", "🔁", "🔀",
             "♾️", "🔊", "🔉", "⏩", "⏪", "⏫", "📻", "🎚️", "🎛️",
         ) + _custom_emoji_tuple(
-            "playbuttton", "musicplayer", "vinyl", "recordbutton", "volumeup", "openeddooraperture",
+            "playbuttton", "pause", "prev", "rew", "fwd", "loop", "shuffle",
+            "autoplay", "volume_mute", "musicplayer", "vinyl", "recordbutton",
+            "volumeup", "openeddooraperture",
         )
         info_prefixes = ("🔎", "🔍", "ℹ️", "📋", "📝", "🧠", "🧹") + _custom_emoji_tuple(
-            "help", "robot", "settings", "openfolder", "clock",
+            "help", "robot", "settings", "openfolder", "clock", "queue", "lyrics", "search",
         )
         if content.startswith(danger_prefixes):
             color = ACCENT_DANGER
@@ -169,7 +171,7 @@ def text_embed(content, color=None):
             color = ACCENT_COOK
         elif content.startswith(("🌿",)):
             color = ACCENT_CHILL
-        elif content.startswith(("🏆", "⭐", "✨") + _custom_emoji_tuple("crown", "heart")):
+        elif content.startswith(("🏆", "⭐", "✨") + _custom_emoji_tuple("crown", "heart", "sparkles")):
             color = ACCENT_GOLD
         else:
             color = DEFAULT_EMBED_COLOR

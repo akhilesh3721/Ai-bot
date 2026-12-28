@@ -626,8 +626,8 @@ def build_now_playing_embeds(player: LuffyPlayer, track, *, ended=False, ended_l
 
     chips = [
         f"{EMOJI['volumeup']} `{vol_bar}` **{vol}%**",
-        f"🔁 **{_loop_label(player)}**",
-        f"♾️ **{'On' if autoplay_on else 'Off'}**",
+        f"{EMOJI['loop']} **{_loop_label(player)}**",
+        f"{EMOJI['autoplay']} **{'On' if autoplay_on else 'Off'}**",
     ]
     if persistent_247.get(gid):
         chips.append(f"{EMOJI['recordbutton']} **24/7**")

@@ -75,7 +75,7 @@ async def pause(ctx):
         await ctx.send(f"❌ Couldn't pause: {e}")
         return
     cancel_now_playing_updates(ctx.guild.id)
-    await ctx.send("⏸️ Paused.")
+    await ctx.send(f"{EMOJI['pause']} Paused.")
     if player.current:
         await refresh_now_playing(player)
 

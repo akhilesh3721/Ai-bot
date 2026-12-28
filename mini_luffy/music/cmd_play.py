@@ -144,7 +144,7 @@ async def run_search_panel(target, query: str, *, ephemeral: bool = False):
         )
 
     search_embed = discord.Embed(
-        title=f"🔎 Results for \"{query[:60]}\"",
+        title=f"{EMOJI['search']} Results for \"{query[:60]}\"",
         description="\n".join(preview_lines)[:3500],
         color=ACCENT_INFO,
     )

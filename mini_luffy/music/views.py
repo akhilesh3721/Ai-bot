@@ -310,7 +310,7 @@ class FullMusicControlsView(LuffyPanel):
         await refresh_now_playing(player)
 
     # Row 1: Volume & Replay
-    @panel_button(label="Mute", emoji="🔇", style=discord.ButtonStyle.secondary, row=1)
+    @panel_button(label="Mute", emoji=EMOJI["volume_mute"], style=discord.ButtonStyle.secondary, row=1)
     async def vol_mute(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self._set_vol(interaction, 0)
 
@@ -328,7 +328,7 @@ class FullMusicControlsView(LuffyPanel):
     async def vol_max(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self._set_vol(interaction, 100)
 
-    @panel_button(label="Replay", emoji="🔁", style=discord.ButtonStyle.primary, row=1)
+    @panel_button(label="Replay", emoji=EMOJI["loop"], style=discord.ButtonStyle.primary, row=1)
     async def replay_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not await self._dj_ok(interaction):
             return
@@ -387,7 +387,7 @@ class FullMusicControlsView(LuffyPanel):
         if cleared and player.current:
             await refresh_now_playing(player)
 
-    @panel_button(label="Search", emoji="🔍", style=discord.ButtonStyle.primary, row=2)
+    @panel_button(label="Search", emoji=EMOJI["search"], style=discord.ButtonStyle.primary, row=2)
     async def search_modal_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.send_modal(QuickSearchModal())
 
@@ -471,7 +471,7 @@ class MusicControlView(LuffyPanel):
 
         pause_btn = self.control_by_name("pause_btn")
         if pause_btn is not None:
-            pause_btn.emoji = EMOJI["playbuttton"] if player.paused else "⏸️"
+            pause_btn.emoji = EMOJI["playbuttton"] if player.paused else EMOJI["pause"]
             pause_btn.style = discord.ButtonStyle.success if player.paused else discord.ButtonStyle.primary
 
         prev_btn = self.control_by_name("previous_btn")
@@ -518,10 +518,10 @@ class MusicControlView(LuffyPanel):
         except Exception as e:
             await _action_failed(interaction, f"❌ Couldn't seek: {e}")
             return
-        await _refresh_after_action(interaction, player, f"⏩ Seeked to {format_duration(target)}.")
+        await _refresh_after_action(interaction, player, f"{EMOJI['fwd']} Seeked to {format_duration(target)}.")
 
     # Row 0: Hardware-style Transport Bar
-    @panel_button(emoji="⏮️", style=discord.ButtonStyle.secondary, row=0)
+    @panel_button(emoji=EMOJI["prev"], style=discord.ButtonStyle.secondary, row=0)
     async def previous_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not await self._dj_ok(interaction):
             return
@@ -534,7 +534,7 @@ class MusicControlView(LuffyPanel):
             return
         await interaction.response.defer(ephemeral=True)
         ok, message = await play_previous(player)
-        text = ("⏮️ " if ok else "❌ ") + message
+        text = (f"{EMOJI['prev']} " if ok else "❌ ") + message
         try:
             await interaction.edit_original_response(content=text)
         except Exception:
@@ -543,11 +543,11 @@ class MusicControlView(LuffyPanel):
             except Exception:
                 pass
 
-    @panel_button(emoji="⏪", label="10s", style=discord.ButtonStyle.secondary, row=0)
+    @panel_button(emoji=EMOJI["rew"], label="10s", style=discord.ButtonStyle.secondary, row=0)
     async def rewind_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self._seek_delta(interaction, -10_000)
 
-    @panel_button(emoji="⏸️", style=discord.ButtonStyle.primary, row=0)
+    @panel_button(emoji=EMOJI["pause"], style=discord.ButtonStyle.primary, row=0)
     async def pause_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not await self._dj_ok(interaction):
             return
@@ -568,7 +568,7 @@ class MusicControlView(LuffyPanel):
             return
         await _refresh_after_action(interaction, player, "⏯️ Toggled.")
 
-    @panel_button(emoji="⏩", label="10s", style=discord.ButtonStyle.secondary, row=0)
+    @panel_button(emoji=EMOJI["fwd"], label="10s", style=discord.ButtonStyle.secondary, row=0)
     async def forward_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self._seek_delta(interaction, 10_000)
 
@@ -587,15 +587,15 @@ class MusicControlView(LuffyPanel):
             await _action_failed(interaction, f"❌ Couldn't skip: {e}")
             return
         try:
-            await interaction.edit_original_response(content="⏭️ Skipped.")
+            await interaction.edit_original_response(content=f"{EMOJI['arrowright']} Skipped.")
         except Exception:
             try:
-                await interaction.followup.send("⏭️ Skipped.", ephemeral=True)
+                await interaction.followup.send(f"{EMOJI['arrowright']} Skipped.", ephemeral=True)
             except Exception:
                 pass
 
     # Row 1: Modes, Queue & Lyrics
-    @panel_button(label="Loop", emoji="🔁", style=discord.ButtonStyle.secondary, row=1)
+    @panel_button(label="Loop", emoji=EMOJI["loop"], style=discord.ButtonStyle.secondary, row=1)
     async def loop_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not await self._dj_ok(interaction):
             return
@@ -605,9 +605,9 @@ class MusicControlView(LuffyPanel):
             return
         state = _cycle_loop_mode(player)
         await interaction.response.defer()
-        await _refresh_after_action(interaction, player, f"🔁 Loop: **{state}**.")
+        await _refresh_after_action(interaction, player, f"{EMOJI['loop']} Loop: **{state}**.")
 
-    @panel_button(label="Autoplay", emoji="♾️", style=discord.ButtonStyle.secondary, row=1)
+    @panel_button(label="Autoplay", emoji=EMOJI["autoplay"], style=discord.ButtonStyle.secondary, row=1)
     async def autoplay_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not await self._dj_ok(interaction):
             return
@@ -623,9 +623,9 @@ class MusicControlView(LuffyPanel):
             autoplay_enabled[self.guild_id] = True
         save_music_settings()
         await interaction.response.defer()
-        await _refresh_after_action(interaction, player, "♾️ Autoplay toggled.")
+        await _refresh_after_action(interaction, player, f"{EMOJI['autoplay']} Autoplay toggled.")
 
-    @panel_button(label="Shuffle", emoji="🔀", style=discord.ButtonStyle.secondary, row=1)
+    @panel_button(label="Shuffle", emoji=EMOJI["shuffle"], style=discord.ButtonStyle.secondary, row=1)
     async def shuffle_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not await self._dj_ok(interaction):
             return
@@ -636,9 +636,9 @@ class MusicControlView(LuffyPanel):
         async with player.queue_lock:
             player.queue.shuffle()
         await interaction.response.defer()
-        await _refresh_after_action(interaction, player, "🔀 Shuffled queue.")
+        await _refresh_after_action(interaction, player, f"{EMOJI['shuffle']} Shuffled queue.")
 
-    @panel_button(label="Queue", emoji="📋", style=discord.ButtonStyle.secondary, row=1)
+    @panel_button(label="Queue", emoji=EMOJI["queue"], style=discord.ButtonStyle.secondary, row=1)
     async def queue_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         player = self._get_player(interaction)
         if player is None or (not getattr(player, "current", None) and player.queue.is_empty):
@@ -647,7 +647,7 @@ class MusicControlView(LuffyPanel):
         view = QueueView(player, page=1)
         await interaction.response.send_message(view=view, ephemeral=True)
 
-    @panel_button(label="Lyrics", emoji="📜", style=discord.ButtonStyle.secondary, row=1)
+    @panel_button(label="Lyrics", emoji=EMOJI["lyrics"], style=discord.ButtonStyle.secondary, row=1)
     async def lyrics_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         from .cmd_lyrics import send_lyrics_for_interaction
         await send_lyrics_for_interaction(interaction)

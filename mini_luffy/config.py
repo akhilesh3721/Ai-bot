@@ -74,6 +74,20 @@ EMOJI = {
     "lockx": "<:lockx:1550713895390416916>",
     "unlock": "<:unlock:1550713989766451200>",
     "permission": "<:permission:1550713934791843841>",
+    # Extended Studio Glass icons (populated with custom IDs automatically on startup)
+    "pause": "⏸️",
+    "prev": "⏮️",
+    "rew": "⏪",
+    "fwd": "⏩",
+    "loop": "🔁",
+    "shuffle": "🔀",
+    "autoplay": "♾️",
+    "volume_mute": "🔇",
+    "queue": "📋",
+    "lyrics": "📜",
+    "search": "🔍",
+    "sparkles": "✨",
+    "loading": "⏳",
 }
 
 CHANNELS_FILE = "allowed_channels.json"
