@@ -29,23 +29,21 @@ _load_env()
 
 # --- CONFIG ---
 DISCORD_TOKEN = os.getenv("DISCORD_TOKEN")
-NVIDIA_API_KEY = os.getenv("NVIDIA_API_KEY")
+NVIDIA_API_KEY = (os.getenv("NVIDIA_API_KEY") or "").strip() or None
+GEMINI_API_KEY = (os.getenv("GEMINI_API_KEY") or "").strip() or None
+GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
 KLIPY_API_KEY = os.getenv("KLIPY_API_KEY")  # optional - situational gifs disabled without it
 # Get a free key at https://partner.klipy.com (Tenor's API was shut down June 30, 2026)
 
-missing_required_config = [
-    name
-    for name, value in (
-        ("DISCORD_TOKEN", DISCORD_TOKEN),
-        ("NVIDIA_API_KEY", NVIDIA_API_KEY),
-    )
-    if not value
-]
-if missing_required_config:
+if not DISCORD_TOKEN:
     raise RuntimeError(
-        "Missing required configuration: "
-        + ", ".join(missing_required_config)
-        + ". Add these as environment secrets before starting the bot."
+        "Missing required configuration: DISCORD_TOKEN. "
+        "Add it as an environment secret before starting the bot."
+    )
+if not NVIDIA_API_KEY and not GEMINI_API_KEY:
+    raise RuntimeError(
+        "Missing AI API key: set GEMINI_API_KEY (free from https://aistudio.google.com/apikey) "
+        "and/or NVIDIA_API_KEY (free from https://build.nvidia.com/settings)."
     )
 
 OWNER_ID = 1365256422585274398
@@ -129,35 +127,50 @@ HEAVY_TASK_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
-# Free NVIDIA NIM API models (base URL: https://integrate.api.nvidia.com/v1).
-# Each model has its own free-tier rate limit (~40 requests/minute).
-# Simple/fast chat uses Gemma 3 12B IT first: friendly natural conversation,
-# 140+ languages (including Malayalam/Manglish), and no thinking overhead.
-# Qwen4-35B-A3B was removed from the default chains because its hosted endpoint
-# repeatedly failed/timed out in production. Nemotron 3.5 Super VL with
-# reasoning disabled is the reliable fallback if Gemma stalls or is rate-limited.
-# Heavy smart chat uses Nemotron 3.5 Super VL with reasoning disabled and a
-# larger token budget.
-# - Fast: Gemma 3 12B IT -> Nemotron 3.5 Super VL (reasoning disabled).
-# - Smart: Nemotron 3.5 Super VL with reasoning disabled and a larger reply
-#   budget -> Nemotron 3.5 Lightning (thinking disabled). Low-effort reasoning
-#   on Super spent >1,000 tokens thinking and returned empty
-#   (finish_reason='length'), so reasoning stays off.
-# - Vision: Nemotron 3 Nano Omni (fast, omni-modal) with reasoning disabled,
-#   falling back to Nemotron 3.5 Super VL. Qwen is omitted from the default
-#   vision chain: it timed out on images and its image endpoint intermittently
-#   returns "content safety screening is temporarily unavailable".
-# - Deep: Kimi K3.1 Pro is strongest at research but slow, reserved for /ask-deep.
-# Legacy CHAT_MODELS override applies to both fast and smart unless the newer
-# FAST_MODELS / SMART_MODELS env vars are set.
-_DEFAULT_FAST_MODELS = [
-    "google/gemma-3-12b-it",                   # primary: fast chatty multilingual (140+ languages)
+# --- AI MODEL ROUTING (Google AI Studio + NVIDIA NIM) ---
+# Mini Luffy supports BOTH Google AI Studio (GEMINI_API_KEY, OpenAI-compatible endpoint)
+# and NVIDIA NIM (NVIDIA_API_KEY). Bare IDs starting with `gemini-` or `gemma-4-` (or
+# explicit `gemini:` prefix) route to Google AI Studio; everything else (or `nvidia:`
+# prefix) routes to NVIDIA NIM.
+#
+# When GEMINI_API_KEY is set, Google's free tier is used first for higher intelligence:
+# - Fast chat: gemma-4-31b-it (free, ~14,400 RPD / 30 RPM, 140+ languages incl. Manglish)
+#   -> gemini-3.5-flash-lite (~500 RPD) -> NVIDIA NIM fallback (if NVIDIA_API_KEY set).
+# - Smart / coding / math: gemini-4-hydrogen (only Gemini 4 model on free tier)
+#   -> gemini-3.8-flash (~20 RPD) -> gemma-4-31b-it -> NVIDIA NIM fallback.
+# - Vision: gemini-3.5-flash-lite -> gemma-4-31b-it (avoids NVIDIA 503 screening outages)
+#   -> NVIDIA NIM vision fallback (if NVIDIA_API_KEY set).
+# - Deep research (/ask-deep): keeps Kimi K3.1 Pro first when NVIDIA_API_KEY is set so
+#   Gemini's smaller daily quota is saved for chat/coding; falls back to gemini-4-hydrogen.
+#
+# Override any chain via env vars: FAST_MODELS, SMART_MODELS, VISION_MODEL, DEEP_MODELS.
+_NVIDIA_FAST_DEFAULTS = [
+    "google/gemma-3-12b-it",                   # fast chatty multilingual (140+ languages)
     "nvidia/nemotron-3.5-super-vl-120b-a12b",  # reliable fallback with reasoning off
 ]
-_DEFAULT_SMART_MODELS = [
-    "nvidia/nemotron-3.5-super-vl-120b-a12b",  # primary: strong model, larger budget
+_NVIDIA_SMART_DEFAULTS = [
+    "nvidia/nemotron-3.5-super-vl-120b-a12b",  # strong model, larger budget
     "nvidia/nemotron-3.5-lightning-30b-a3b",   # fast fallback with thinking disabled
 ]
+_GEMINI_FAST_DEFAULTS = [
+    "gemma-4-31b-it",                          # #3 open model, 14,400 RPD free, multilingual
+    "gemini-3.5-flash-lite",                   # fast fallback (~500 RPD free)
+]
+_GEMINI_SMART_DEFAULTS = [
+    "gemini-4-hydrogen",                       # strongest free Gemini 4 model
+    "gemini-3.8-flash",                        # top Flash coding/reasoning model (~20 RPD free)
+    "gemma-4-31b-it",                          # high-quota intelligent fallback
+]
+
+if GEMINI_API_KEY and NVIDIA_API_KEY:
+    _DEFAULT_FAST_MODELS = list(dict.fromkeys(_GEMINI_FAST_DEFAULTS + _NVIDIA_FAST_DEFAULTS))
+    _DEFAULT_SMART_MODELS = list(dict.fromkeys(_GEMINI_SMART_DEFAULTS + _NVIDIA_SMART_DEFAULTS))
+elif GEMINI_API_KEY:
+    _DEFAULT_FAST_MODELS = _GEMINI_FAST_DEFAULTS
+    _DEFAULT_SMART_MODELS = _GEMINI_SMART_DEFAULTS
+else:
+    _DEFAULT_FAST_MODELS = _NVIDIA_FAST_DEFAULTS
+    _DEFAULT_SMART_MODELS = _NVIDIA_SMART_DEFAULTS
 
 
 def _env_models(name):
@@ -174,25 +187,38 @@ SMART_MAX_TOKENS = 2000       # larger reply budget for code/step-by-step answer
 SMART_TIMEOUT_SECONDS = 25.0  # cap smart wait so fallback is reached quickly
 VISION_TIMEOUT_SECONDS = 15.0
 
-VISION_MODEL = (os.getenv("VISION_MODEL") or "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning").strip()
-VISION_MODELS = list(dict.fromkeys([
-    VISION_MODEL,
+_env_vision_model = (os.getenv("VISION_MODEL") or "").strip()
+_NVIDIA_VISION_DEFAULTS = [
     "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
     "nvidia/nemotron-3.5-super-vl-120b-a12b",
-]))
+]
+_GEMINI_VISION_DEFAULTS = [
+    "gemini-3.5-flash-lite",
+    "gemma-4-31b-it",
+]
 
-# Optional secondary OpenAI-compatible vision provider used only when NVIDIA's
-# hosted image safety screening is down (HTTP 503 "content safety screening is
-# temporarily unavailable"). NVIDIA's screening service has had multi-day
-# outages affecting every hosted vision model, so a second provider is the only
-# way to keep image replies working during those outages.
-# Easiest setup: set GEMINI_API_KEY (free key from Google AI Studio) and the bot
-# defaults to Gemini's OpenAI-compatible endpoint + gemini-2.5-flash.
-# For any other provider set all three:
-#   VISION_FALLBACK_API_KEY, VISION_FALLBACK_BASE_URL, VISION_FALLBACK_MODELS
-# Groq example:
-#   GROQ_API_KEY=...
-#   VISION_FALLBACK_MODELS=meta-llama/llama-4-scout-17b-16e-instruct
+if _env_vision_model:
+    VISION_MODEL = _env_vision_model
+    _vision_chain = [_env_vision_model]
+    if GEMINI_API_KEY:
+        _vision_chain.extend(_GEMINI_VISION_DEFAULTS)
+    if NVIDIA_API_KEY:
+        _vision_chain.extend(_NVIDIA_VISION_DEFAULTS)
+elif GEMINI_API_KEY:
+    VISION_MODEL = _GEMINI_VISION_DEFAULTS[0]
+    _vision_chain = list(_GEMINI_VISION_DEFAULTS)
+    if NVIDIA_API_KEY:
+        _vision_chain.extend(_NVIDIA_VISION_DEFAULTS)
+else:
+    VISION_MODEL = _NVIDIA_VISION_DEFAULTS[0]
+    _vision_chain = list(_NVIDIA_VISION_DEFAULTS)
+
+VISION_MODELS = list(dict.fromkeys(_vision_chain))
+
+# Optional secondary OpenAI-compatible vision provider used when primary vision fails
+# (e.g. NVIDIA's hosted HTTP 503 safety-screening outages or Gemini quota caps).
+# Note: when GEMINI_API_KEY is set, Gemini is already in VISION_MODELS above; this
+# also lets you plug in Groq or any other OpenAI-compatible vision endpoint.
 VISION_FALLBACK_API_KEY = (
     os.getenv("VISION_FALLBACK_API_KEY")
     or os.getenv("GEMINI_API_KEY")
@@ -202,25 +228,39 @@ VISION_FALLBACK_API_KEY = (
 _vision_fallback_base = os.getenv("VISION_FALLBACK_BASE_URL", "").strip()
 if not _vision_fallback_base:
     if os.getenv("GEMINI_API_KEY"):
-        _vision_fallback_base = "https://generativelanguage.googleapis.com/v1beta/openai/"
+        _vision_fallback_base = GEMINI_BASE_URL
     elif os.getenv("GROQ_API_KEY"):
         _vision_fallback_base = "https://api.groq.com/openai/v1"
 VISION_FALLBACK_BASE_URL = _vision_fallback_base
 _vision_fallback_models = _env_models("VISION_FALLBACK_MODELS")
 if not _vision_fallback_models:
     if _vision_fallback_base.startswith("https://generativelanguage.googleapis.com"):
-        _vision_fallback_models = ["gemini-2.5-flash"]
+        _vision_fallback_models = ["gemini-3.5-flash-lite", "gemma-4-31b-it"]
     elif _vision_fallback_base.startswith("https://api.groq.com"):
         _vision_fallback_models = ["meta-llama/llama-4-scout-17b-16e-instruct"]
 VISION_FALLBACK_MODELS = _vision_fallback_models
 VISION_FALLBACK_TIMEOUT_SECONDS = float(os.getenv("VISION_FALLBACK_TIMEOUT_SECONDS", "25"))
 
-# Deep research is opt-in only: Kimi K3.1 Pro is strongest at web research but slow,
-# so it must never be part of the default chat chain.
-_DEFAULT_DEEP_MODELS = [
-    "moonshotai/kimi-k3.1-pro",      # deep research primary
-    "nvidia/nemotron-3.5-lightning-30b-a3b",  # fast fallback if Kimi 429s or times out
-]
+# Deep research is opt-in only: keep Kimi K3.1 Pro first when NVIDIA is available so
+# Gemini's smaller daily quota stays free for normal chat & coding; fall back across both.
+if NVIDIA_API_KEY and GEMINI_API_KEY:
+    _DEFAULT_DEEP_MODELS = [
+        "moonshotai/kimi-k3.1-pro",
+        "gemini-4-hydrogen",
+        "gemini-3.8-flash",
+        "nvidia/nemotron-3.5-lightning-30b-a3b",
+    ]
+elif GEMINI_API_KEY:
+    _DEFAULT_DEEP_MODELS = [
+        "gemini-4-hydrogen",
+        "gemini-3.8-flash",
+        "gemma-4-31b-it",
+    ]
+else:
+    _DEFAULT_DEEP_MODELS = [
+        "moonshotai/kimi-k3.1-pro",
+        "nvidia/nemotron-3.5-lightning-30b-a3b",
+    ]
 DEEP_MODELS = _env_models("DEEP_MODELS") or _DEFAULT_DEEP_MODELS
 DEEP_MODEL = DEEP_MODELS[0]
 

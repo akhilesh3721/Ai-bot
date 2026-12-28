@@ -75,9 +75,11 @@ def vision_error_reply(error):
     text = str(error).lower()
     if is_transient_vision_error(error):
         return (
-            "🛡️ Image analysis is temporarily unavailable because NVIDIA's image "
-            "safety service is down (not your image). Please try again later."
+            "🛡️ Image analysis is temporarily unavailable right now "
+            "(provider safety/service outage, not your image). Please try again later."
         )
+    if "429" in text or "rate limit" in text or "quota" in text or "resource_exhausted" in text:
+        return "⏳ Image analysis rate limit reached. Please try again in a bit."
     if "timeout" in text or "timed out" in text:
         return "⌛ Image analysis took too long. Please try again."
     return "❌ Couldn't analyze that image right now."
@@ -117,12 +119,18 @@ _fallback_client = None
 
 
 def vision_fallback_configured() -> bool:
-    """True when a secondary vision provider is fully configured."""
-    return bool(
+    """True when a separate secondary vision provider is fully configured."""
+    if not (
         VISION_FALLBACK_API_KEY
         and VISION_FALLBACK_BASE_URL
         and VISION_FALLBACK_MODELS
-    )
+    ):
+        return False
+    # When GEMINI_API_KEY is set, Gemini models are already in the primary VISION_MODELS chain.
+    if any(m.startswith(("gemini-", "gemma-4-")) for m in VISION_MODELS):
+        if VISION_FALLBACK_BASE_URL.startswith("https://generativelanguage.googleapis.com"):
+            return False
+    return True
 
 
 def _get_fallback_client():
