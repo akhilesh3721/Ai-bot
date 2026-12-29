@@ -9,6 +9,7 @@ from .aigate import ai_allowed
 from .config import FAST_MODELS, KLIPY_API_KEY, OWNER_ID
 from .core import bot
 from .llm import complete
+from .plain import plain_messages
 from .store import load_json, save_json
 
 
@@ -150,7 +151,8 @@ async def handle_situational_reactions(message):
                     if gif_url:
                         last_gif_time[message.channel.id] = now
                         try:
-                            await message.channel.send(gif_url)
+                            with plain_messages():
+                                await message.channel.send(gif_url)
                         except Exception as e:
                             print(f"GIF send failed ({name}): {e}")
         return  # only act on the first matched situation per message
@@ -175,7 +177,8 @@ async def handle_situational_reactions(message):
                         if gif_url:
                             last_gif_time[message.channel.id] = gif_now
                             try:
-                                await message.channel.send(gif_url)
+                                with plain_messages():
+                                    await message.channel.send(gif_url)
                             except Exception as e:
                                 print(f"Smart react GIF send failed: {e}")
 

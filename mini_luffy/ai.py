@@ -100,42 +100,32 @@ def detect_language_style(prompt: str) -> str | None:
     return None
 
 
-MAX_EMOJIS_IN_PROMPT = 40  # cap so a huge emoji server doesn't blow the token budget
+_CUSTOM_EMOJI_TAG_RE = re.compile(r"<a?:[A-Za-z0-9_]+:\d+>")
+
+
+def strip_custom_emojis(text: str | None) -> str:
+    """Remove Discord custom server emoji tags (<:name:id> / <a:name:id>) from AI replies."""
+    if not text or "<" not in text:
+        return text or ""
+    cleaned = _CUSTOM_EMOJI_TAG_RE.sub("", text)
+    # Collapse horizontal spaces left behind without breaking newlines or indentation.
+    cleaned = re.sub(r"(?<=\S)[ \t]{2,}(?=\S)", " ", cleaned)
+    cleaned = re.sub(r"[ \t]+$", "", cleaned, flags=re.M)
+    return cleaned.strip() if not cleaned.strip() else cleaned
+
 
 def get_server_context(message) -> str:
-    """Builds a short system-message describing which server/channel the bot
-    is in and which custom emojis are available, so replies can reference
-    them naturally (e.g. reacting to hype with a server's own hype emoji)."""
+    """Builds a short system-message describing which server/channel the bot is in.
+    Server custom emojis are intentionally NOT provided so the AI stays natural."""
     guild = getattr(message, "guild", None)
     if guild is None:
         return "Context: no server information is available."
 
     channel_name = getattr(getattr(message, "channel", None), "name", None) or "unknown"
-    lines = [f"Server: {getattr(guild, 'name', 'unknown')} | Channel: #{channel_name}"]
-
-    emojis = []
-    try:
-        for emoji in getattr(guild, "emojis", ()) or ():
-            try:
-                usable = emoji.is_usable()
-            except Exception:
-                usable = False
-            if usable:
-                emojis.append(emoji)
-                if len(emojis) >= MAX_EMOJIS_IN_PROMPT:
-                    break
-    except Exception:
-        emojis = []
-    if emojis:
-        emoji_list = ", ".join(f"{getattr(e, 'name', 'emoji')} -> {str(e)}" for e in emojis)
-        lines.append(
-            "Custom emojis available in this server (name -> exact code to use): "
-            f"{emoji_list}. "
-            "You may use one of these when it genuinely fits the moment (hype, funny, sad, etc), "
-            "written exactly as shown. Don't force one into every reply, and never invent an emoji "
-            "code that isn't in this list."
-        )
-    return "\n".join(lines)
+    return (
+        f"Server: {getattr(guild, 'name', 'unknown')} | Channel: #{channel_name}\n"
+        "Do NOT use custom Discord server emojis (like <:name:id> or <a:name:id>) in chat replies."
+    )
 
 PROMPT_CHAR_CAP = 800  # cap on raw user prompt to avoid huge pastes costing tokens
 

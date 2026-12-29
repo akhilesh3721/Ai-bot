@@ -3,7 +3,7 @@ import discord
 from memory import bump_interaction, remember_fact, save_memory, set_nickname
 
 from .aigate import ai_allowed, locked_notice_due, locked_text
-from .ai import build_messages, clean_prompt, detect_language_style, filter_cursed_words, is_command_message, is_rate_limited, parse_remember_command, should_respond
+from .ai import build_messages, clean_prompt, detect_language_style, filter_cursed_words, is_command_message, is_rate_limited, parse_remember_command, should_respond, strip_custom_emojis
 from .config import (
     BLOCKED_MESSAGE,
     CHANNEL_HISTORY_MSG_CHAR_CAP,
@@ -217,7 +217,7 @@ async def on_message(message):
             }
             async with message.channel.typing():
                 result = await describe_image(vision_messages)
-            reply_text = (filter_cursed_words(result) or "I couldn't describe that image.")[:2000]
+            reply_text = (strip_custom_emojis(filter_cursed_words(result)) or "I couldn't describe that image.")[:2000]
             with plain_messages():
                 await message.reply(reply_text, mention_author=False)
             remember_bot_reply(message.channel.id, reply_text)
@@ -286,8 +286,7 @@ async def on_message(message):
                 timeout=timeout,
                 extra_model_options=SMART_MODEL_OPTIONS if heavy else None,
             )
-            reply = reply or "I couldn't think of a response."
-            reply = filter_cursed_words(reply)
+            reply = strip_custom_emojis(filter_cursed_words(reply)) or "I couldn't think of a response."
         with plain_messages():
             await message.reply(reply[:2000], mention_author=False)
         remember_bot_reply(message.channel.id, reply)
