@@ -34,16 +34,16 @@ ROASTS = [
 
 def _ship_tier(percent):
     if percent >= 90:
-        return f"Soulmates {EMOJI['heart']}", discord.Color.from_rgb(255, 64, 129), "Written in the stars — lock it in!"
+        return f"Soulmates {EMOJI['ship_heart']}", discord.Color.from_rgb(255, 64, 129), "Written in the stars — lock it in!"
     if percent >= 75:
         return f"Power Couple {EMOJI['fire_anim']}", discord.Color.from_rgb(255, 105, 135), "Serious sparks flying here."
     if percent >= 55:
         return f"Good Vibes {EMOJI['sparkle_anim']}", discord.Color.from_rgb(255, 159, 67), "Strong chemistry — give it a shot!"
     if percent >= 35:
-        return "It's Complicated 🤷", ACCENT_WARN, "Could go either way with some effort."
+        return f"It's Complicated {EMOJI['help']}", ACCENT_WARN, "Could go either way with some effort."
     if percent >= 15:
-        return "Friendzone Alert 🧊", discord.Color.from_rgb(116, 185, 255), "Great banter, questionable romance."
-    return "Pure Rivals 💀", ACCENT_DANGER, "Better off teaming up in Tic-Tac-Toe."
+        return f"Friendzone Alert {EMOJI['ice']}", discord.Color.from_rgb(116, 185, 255), "Great banter, questionable romance."
+    return f"Pure Rivals {EMOJI['skull']}", ACCENT_DANGER, "Better off teaming up in Tic-Tac-Toe."
 
 
 @bot.command(name="8ball")
@@ -54,7 +54,7 @@ async def eight_ball(ctx, *, question=None):
     answer, tone = random.choice(EIGHT_BALL_RESPONSES)
     color = ACCENT_SUCCESS if tone == "pos" else (ACCENT_GOLD if tone == "mid" else ACCENT_DANGER)
     embed = discord.Embed(
-        title="🎱 Magic 8-Ball",
+        title=f"{EMOJI['eightball']} Magic 8-Ball",
         description=f"> *{question.strip()[:300]}*\n\n**{answer}**",
         color=color,
     )
@@ -67,7 +67,7 @@ async def roast(ctx, member: discord.Member = None):
     target = member or ctx.author
     embed = discord.Embed(
         title=f"{EMOJI['fire_anim']} Certified Roast",
-        description=f"{target.mention}, {random.choice(ROASTS)} 😭",
+        description=f"{target.mention}, {random.choice(ROASTS)} {EMOJI['skull']}",
         color=discord.Color.from_rgb(255, 90, 31),
     )
     embed.set_author(name="PLAYFUL BURN")
@@ -85,9 +85,9 @@ async def ship(ctx, member1: discord.Member, member2: discord.Member = None):
     digest = hashlib.sha256(f"{low}:{high}".encode()).digest()
     percent = int.from_bytes(digest[:8], "big") % 101
     tier, color, verdict = _ship_tier(percent)
-    bar = meter_bar(percent, 100, width=10, filled="💖", empty="🖤")
+    bar = meter_bar(percent, 100, width=10, filled=EMOJI["ship_heart"], empty=EMOJI["ttt_empty"])
     embed = discord.Embed(
-        title=f"💘 {member1.display_name}  ×  {member2.display_name}",
+        title=f"{EMOJI['ship_heart']} {member1.display_name}  ×  {member2.display_name}",
         description=f"{bar}  **{percent}%**\n\n**{tier}** — *{verdict}*",
         color=color,
     )

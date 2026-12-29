@@ -23,6 +23,7 @@ from .player import (
 from .settings import (
     auto_lyrics_enabled,
     autoplay_enabled,
+    controls_visible,
     fairplay_enabled,
     guild_effect,
     guild_pitch,
@@ -665,11 +666,28 @@ def build_now_playing_embeds(player: LuffyPlayer, track, *, ended=False, ended_l
     card.set_author(name=eyebrow)
     card.set_image(url="attachment://now_playing.png")
 
-    # Container 2: sleek Command Deck telemetry strip + Up Next
+    # Compact single-container mode when controls are hidden (much shorter vertically!)
     gid = player.guild.id
     vol = int(player.volume or 0)
-    vol_bar = meter_bar(vol, 100, width=6, filled="▰", empty="▱")
     autoplay_on = player.autoplay == wavelink.AutoPlayMode.enabled
+    show_controls = bool(controls_visible.get(gid))
+    if not show_controls:
+        if ended:
+            card.set_footer(text=ended_label.title())
+        else:
+            q_len = len(getattr(player, "queue", ()) or ())
+            f_bits = [
+                f"Vol {vol}%",
+                f"Loop {_loop_label(player)}",
+                f"Autoplay {'On' if autoplay_on else 'Off'}",
+            ]
+            if q_len:
+                f_bits.append(f"{q_len} queued")
+            card.set_footer(text="  •  ".join(f_bits))
+        return [card]
+
+    # Container 2 (expanded mode): sleek Command Deck telemetry strip + compact Up Next
+    vol_bar = meter_bar(vol, 100, width=6, filled="▰", empty="▱")
     effect = guild_effect.get(gid)
     speed = guild_speed.get(gid, 1.0)
     pitch = guild_pitch.get(gid, 0.0)
@@ -698,13 +716,9 @@ def build_now_playing_embeds(player: LuffyPlayer, track, *, ended=False, ended_l
     )
     controls.set_author(name=f"{EMOJI['musicplayer']} STUDIO DECK")
 
-    upcoming = list(player.queue)[:3]
+    upcoming = list(player.queue)[:2]
     if ended:
-        controls.add_field(
-            name="Session Ended",
-            value="-# Queue another song with `,play` or press a track from your playlists.",
-            inline=False,
-        )
+        controls.set_footer(text=f"{ended_label.title()}  •  Use ,play to start again")
     elif upcoming:
         more = len(player.queue) - len(upcoming)
         total_up_ms = queue_duration_ms(player)
@@ -712,25 +726,15 @@ def build_now_playing_embeds(player: LuffyPlayer, track, *, ended=False, ended_l
         for i, t in enumerate(upcoming):
             t_dur = "Live" if getattr(t, "is_stream", False) else format_duration(getattr(t, "length", 0) or 0)
             t_req = str(track_requester(t) or "Autoplay")
-            lines.append(f"`{i + 1}`  {track_link(t, 56)}  —  `{t_dur}`  ·  *{t_req}*")
+            lines.append(f"`{i + 1}`  {track_link(t, 52)}  —  `{t_dur}`  ·  *{t_req}*")
         if more > 0:
-            est = f"  •  `{format_duration(total_up_ms)}` total" if total_up_ms else ""
+            est = f"  •  `{format_duration(total_up_ms)}`" if total_up_ms else ""
             lines.append(f"-# +{more} more in queue{est}")
-        elif total_up_ms:
-            lines.append(f"-# Total queue time: `{format_duration(total_up_ms)}`")
         controls.add_field(name=f"Up Next ({len(player.queue)})", value="\n".join(lines)[:1024], inline=False)
     elif autoplay_on:
-        controls.add_field(
-            name="Up Next",
-            value=f"-# {EMOJI['autoplay']} Autoplay is on — I'll pick a similar track when this finishes.",
-            inline=False,
-        )
+        controls.set_footer(text="Autoplay on — similar tracks will play next")
     else:
-        controls.add_field(
-            name="Up Next",
-            value="-# Queue is empty — use `,play` or `Studio Deck` → Search.",
-            inline=False,
-        )
+        controls.set_footer(text="Queue empty — use ,play or Studio Deck → Search")
     return [card, controls]
 
 

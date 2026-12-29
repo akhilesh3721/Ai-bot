@@ -247,7 +247,7 @@ async def on_message(message):
         value = remember_action["value"]
         if remember_action["type"] == "nickname":
             await asyncio.to_thread(set_nickname, user_id, username, value)
-            text = f"Got it, I'll call you **{value}** from now on 👍"
+            text = f"Got it, I'll call you **{value}** from now on {EMOJI['thumbsup']}"
         else:
             await asyncio.to_thread(remember_fact, user_id, username, value)
             text = f"Noted - I'll remember that: *{value}*"

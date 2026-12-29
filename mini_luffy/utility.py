@@ -50,7 +50,7 @@ async def remindme(ctx, time_str: str, *, text):
         await asyncio.sleep(seconds)
         text_trimmed = str(text)[:1800]
         try:
-            await channel.send(f"🔔 {author.mention} reminder: {text_trimmed}")
+            await channel.send(f"{EMOJI['bell']} {author.mention} reminder: {text_trimmed}")
         except Exception as e:
             print(f"Reminder failed: {e}")
 

@@ -862,6 +862,585 @@ def icon_radio():
     return img
 
 
+# ---------------- MENU & ITEM STUDIO GLASS ICONS ----------------
+
+def _orb_dot(c_top, c_bot):
+    mask = Image.new("L", (S, S), 0)
+    ImageDraw.Draw(mask).ellipse([104, 104, 408, 408], fill=255)
+    img = apply_gradient_mask(mask, c_top, c_bot, diagonal=True)
+    shine = new_canvas()
+    ImageDraw.Draw(shine).ellipse([156, 146, 262, 224], fill=(255, 255, 255, 110))
+    shine = shine.filter(ImageFilter.GaussianBlur(10))
+    clipped = new_canvas()
+    clipped.paste(shine, (0, 0), mask)
+    img.alpha_composite(clipped)
+    ImageDraw.Draw(img).ellipse([108, 108, 404, 404], outline=(255, 255, 255, 70), width=10)
+    return img
+
+
+def icon_dot_green():
+    return _orb_dot(EMERALD_HI, EMERALD)
+
+
+def icon_dot_gold():
+    return _orb_dot(GOLD_HI, GOLD)
+
+
+def icon_dot_orange():
+    return _orb_dot(AMBER_HI, (230, 126, 34))
+
+
+def icon_dot_red():
+    return _orb_dot(ROSE_HI, CRIMSON)
+
+
+def icon_palm():
+    """Minimal tropical palm tree for Malayalam."""
+    img = new_canvas()
+    d = ImageDraw.Draw(img)
+    # Curved trunk
+    round_line(d, [(228, 434), (242, 336), (262, 224)], 42, (*AMBER_HI, 255))
+    round_line(d, [(228, 434), (242, 336), (262, 224)], 18, (*AMBER, 255))
+    # Crown fronds radiating from (262, 210)
+    fronds = [
+        [(262, 210), (168, 128), (78, 174)],
+        [(262, 210), (190, 92), (112, 92)],
+        [(262, 210), (352, 96), (424, 116)],
+        [(262, 210), (366, 152), (442, 220)],
+        [(262, 210), (318, 228), (382, 294)],
+        [(262, 210), (192, 226), (122, 276)],
+    ]
+    for pts in fronds:
+        round_line(d, pts, 36, (*EMERALD_HI, 255))
+        round_line(d, pts, 14, (*EMERALD, 255))
+    d.ellipse([236, 186, 288, 238], fill=(*GOLD_HI, 255))
+    return img
+
+
+def icon_clapper():
+    """Studio Glass movie clapperboard for Tamil."""
+    img = new_canvas()
+    d = ImageDraw.Draw(img)
+    # Body
+    body_mask = Image.new("L", (S, S), 0)
+    ImageDraw.Draw(body_mask).rounded_rectangle([72, 198, 440, 424], radius=40, fill=255)
+    img.alpha_composite(apply_gradient_mask(body_mask, VIOLET_HI, mix(VIOLET, OBSIDIAN_LO, 0.4), diagonal=True))
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle([76, 202, 436, 420], radius=38, outline=(255, 255, 255, 110), width=10)
+    # Hinged top bar tilted up slightly
+    top_pts = rounded_polygon([(66, 166), (416, 78), (438, 160), (88, 248)], corner_r=16)
+    d.polygon(top_pts, fill=WHITE)
+    for x0 in (132, 232, 332):
+        round_line(d, [(x0, 178 - (x0 - 132) * 0.24), (x0 + 36, 128 - (x0 - 132) * 0.24)], 28, (*OBSIDIAN, 240))
+    # Play icon inside body
+    d.polygon(rounded_polygon([(214, 258), (326, 314), (214, 370)], corner_r=16), fill=WHITE)
+    return img
+
+
+def icon_drama():
+    """Sleek rounded theatre mask icon for Hindi."""
+    mask = Image.new("L", (S, S), 0)
+    md = ImageDraw.Draw(mask)
+    md.ellipse([104, 72, 408, 438], fill=255)
+    img = apply_gradient_mask(mask, GOLD_HI, AMBER, diagonal=True)
+    d = ImageDraw.Draw(img)
+    d.ellipse([108, 76, 404, 434], outline=(255, 255, 255, 100), width=10)
+    # Happy curved eyes & warm grin
+    _round_arc(d, 198, 218, 36, 195, 345, 26, (*OBSIDIAN, 235))
+    _round_arc(d, 314, 218, 36, 195, 345, 26, (*OBSIDIAN, 235))
+    _round_arc(d, 256, 266, 76, 20, 160, 30, (*OBSIDIAN, 235))
+    return img
+
+
+def _petal_flower(c_outer, c_inner, center_col, n_petals=5):
+    img = new_canvas()
+    for i in range(n_petals):
+        ang = math.radians(i * (360 / n_petals) - 90)
+        px = C + math.cos(ang) * 116
+        py = C + math.sin(ang) * 116
+        pm = Image.new("L", (S, S), 0)
+        ImageDraw.Draw(pm).ellipse([px - 88, py - 88, px + 88, py + 88], fill=255)
+        petal = apply_gradient_mask(pm, c_outer, c_inner, diagonal=True)
+        img.alpha_composite(petal)
+    d = ImageDraw.Draw(img)
+    d.ellipse([C - 60, C - 60, C + 60, C + 60], fill=(*center_col, 255), outline=WHITE, width=10)
+    return img
+
+
+def icon_flower():
+    """Vibrant rose-coral hibiscus blossom for Kannada."""
+    return _petal_flower(ROSE_HI, CRIMSON, GOLD_HI, n_petals=5)
+
+
+def icon_sakura():
+    """Soft pink cherry blossom for Japanese."""
+    return _petal_flower((255, 210, 228), (244, 114, 182), (255, 240, 200), n_petals=5)
+
+
+def icon_purple_heart():
+    """Glossy Violet heart for Korean K-Pop."""
+    mask = Image.new("L", (S, S), 0)
+    d = ImageDraw.Draw(mask)
+    pts = []
+    for i in range(240):
+        t = (i / 240) * math.tau
+        x = 16 * math.sin(t) ** 3
+        y = 13 * math.cos(t) - 5 * math.cos(2 * t) - 2 * math.cos(3 * t) - math.cos(4 * t)
+        pts.append((C + x * 12.2, C - y * 12.2 - 14))
+    d.polygon(pts, fill=255)
+    img = apply_gradient_mask(mask, (216, 180, 254), VIOLET, diagonal=True)
+    shine = new_canvas()
+    ImageDraw.Draw(shine).ellipse([130, 134, 212, 192], fill=(255, 255, 255, 100))
+    shine = shine.filter(ImageFilter.GaussianBlur(10))
+    clipped = new_canvas()
+    clipped.paste(shine, (0, 0), mask)
+    img.alpha_composite(clipped)
+    return img
+
+
+def icon_ship_heart():
+    """Radiant Rose -> Gold double-glow heart for Ship compatibility."""
+    mask = Image.new("L", (S, S), 0)
+    d = ImageDraw.Draw(mask)
+    pts = []
+    for i in range(240):
+        t = (i / 240) * math.tau
+        x = 16 * math.sin(t) ** 3
+        y = 13 * math.cos(t) - 5 * math.cos(2 * t) - 2 * math.cos(3 * t) - math.cos(4 * t)
+        pts.append((C + x * 12.2, C - y * 12.2 - 14))
+    d.polygon(pts, fill=255)
+    img = apply_gradient_mask(mask, (255, 160, 200), (255, 45, 100), diagonal=True)
+    d2 = ImageDraw.Draw(img)
+    _four_point_star(d2, 376, 128, 52, 16, (255, 248, 200, 245))
+    return img
+
+
+def icon_broken_heart():
+    """Split rose-violet heart for Sad / Late Night."""
+    img = new_canvas()
+    mask = Image.new("L", (S, S), 0)
+    d = ImageDraw.Draw(mask)
+    pts = []
+    for i in range(240):
+        t = (i / 240) * math.tau
+        x = 16 * math.sin(t) ** 3
+        y = 13 * math.cos(t) - 5 * math.cos(2 * t) - 2 * math.cos(3 * t) - math.cos(4 * t)
+        pts.append((C + x * 12.2, C - y * 12.2 - 14))
+    d.polygon(pts, fill=255)
+    # Jagged crack down center
+    round_line(d, [(256, 128), (222, 224), (288, 286), (242, 384), (258, 444)], 34, 0)
+    return apply_gradient_mask(mask, VIOLET_HI, ROSE, diagonal=True)
+
+
+def icon_dance():
+    """Energetic rose-gold rhythm silhouette for Spanish / Latin."""
+    img = new_canvas()
+    d = ImageDraw.Draw(img)
+    # Spinning flared skirt triangle
+    mask = Image.new("L", (S, S), 0)
+    ImageDraw.Draw(mask).polygon(rounded_polygon([(248, 210), (396, 420), (112, 412)], corner_r=28), fill=255)
+    img.alpha_composite(apply_gradient_mask(mask, ROSE_HI, CRIMSON, diagonal=True))
+    d = ImageDraw.Draw(img)
+    # Head + curved arms
+    d.ellipse([212, 68, 296, 152], fill=WHITE)
+    round_line(d, [(126, 148), (212, 198), (308, 178), (396, 112)], 32, WHITE)
+    d.ellipse([364, 86, 408, 130], fill=(*GOLD_HI, 255))
+    return img
+
+
+def icon_moon():
+    """Sleek glowing crescent moon + star for Lo-Fi & Chill."""
+    mask = Image.new("L", (S, S), 0)
+    d = ImageDraw.Draw(mask)
+    d.ellipse([76, 76, 436, 436], fill=255)
+    d.ellipse([166, 44, 470, 348], fill=0)
+    img = apply_gradient_mask(mask, GOLD_HI, VIOLET_HI, diagonal=True)
+    _four_point_star(ImageDraw.Draw(img), 368, 144, 54, 16, (255, 250, 220, 245))
+    return img
+
+
+def icon_guitar():
+    """Angled acoustic guitar for Melody & Acoustic."""
+    img = new_canvas()
+    d = ImageDraw.Draw(img)
+    # Neck
+    round_line(d, [(256, 256), (414, 98)], 40, WHITE)
+    round_line(d, [(392, 74), (440, 122)], 36, (*VIOLET_HI, 255))
+    # Body (lower & upper bout)
+    bm = Image.new("L", (S, S), 0)
+    bd = ImageDraw.Draw(bm)
+    bd.ellipse([76, 232, 296, 452], fill=255)
+    bd.ellipse([166, 170, 336, 340], fill=255)
+    img.alpha_composite(apply_gradient_mask(bm, AMBER_HI, mix(AMBER, CRIMSON, 0.35), diagonal=True))
+    d = ImageDraw.Draw(img)
+    d.ellipse([178, 252, 256, 330], fill=(*OBSIDIAN, 235), outline=WHITE, width=10)
+    round_line(d, [(134, 348), (186, 400)], 22, WHITE)
+    return img
+
+
+def icon_dumbbell():
+    """Bold Studio Glass gym dumbbell for Phonk / Workout."""
+    img = new_canvas()
+    d = ImageDraw.Draw(img)
+    round_line(d, [(124, 256), (388, 256)], 44, WHITE)
+    for x1, x2 in ((62, 114), (118, 174), (338, 394), (398, 450)):
+        h = 128 if x1 in (118, 338) else 94
+        m = Image.new("L", (S, S), 0)
+        ImageDraw.Draw(m).rounded_rectangle([x1, C - h, x2, C + h], radius=24, fill=255)
+        img.alpha_composite(apply_gradient_mask(m, CYAN, VIOLET, diagonal=True))
+    return img
+
+
+def _cloud_mask():
+    m = Image.new("L", (S, S), 0)
+    d = ImageDraw.Draw(m)
+    d.rounded_rectangle([84, 230, 428, 366], radius=68, fill=255)
+    d.ellipse([128, 152, 276, 300], fill=255)
+    d.ellipse([232, 118, 396, 282], fill=255)
+    return m
+
+
+def icon_cloud():
+    """Soft dreamy cloud for Indie."""
+    return apply_gradient_mask(_cloud_mask(), WHITE[:3], SKY_HI, diagonal=False)
+
+
+def icon_rain():
+    """Cloud with crisp cyan raindrops for Rain ambience."""
+    img = new_canvas()
+    cm = Image.new("L", (S, S), 0)
+    cd = ImageDraw.Draw(cm)
+    cd.rounded_rectangle([84, 182, 428, 308], radius=62, fill=255)
+    cd.ellipse([128, 112, 270, 254], fill=255)
+    cd.ellipse([236, 86, 388, 238], fill=255)
+    img.alpha_composite(apply_gradient_mask(cm, WHITE[:3], (180, 210, 240), diagonal=False))
+    d = ImageDraw.Draw(img)
+    for x in (164, 256, 348):
+        round_line(d, [(x + 12, 344), (x - 16, 428)], 28, (*CYAN, 255))
+    return img
+
+
+def icon_thunder():
+    """Storm cloud with golden lightning bolt for Thunder ambience."""
+    img = new_canvas()
+    cm = Image.new("L", (S, S), 0)
+    cd = ImageDraw.Draw(cm)
+    cd.rounded_rectangle([84, 166, 428, 290], radius=62, fill=255)
+    cd.ellipse([128, 96, 270, 238], fill=255)
+    cd.ellipse([236, 70, 388, 222], fill=255)
+    img.alpha_composite(apply_gradient_mask(cm, (203, 213, 225), (100, 116, 139), diagonal=False))
+    bm = Image.new("L", (S, S), 0)
+    ImageDraw.Draw(bm).polygon([(284, 256), (186, 366), (256, 366), (222, 456), (332, 336), (264, 336)], fill=255)
+    img.alpha_composite(apply_gradient_mask(bm, GOLD_HI, AMBER, diagonal=True))
+    return img
+
+
+def icon_wind():
+    """Flowing cyan-white wind gusts for Wind ambience."""
+    img = new_canvas()
+    d = ImageDraw.Draw(img)
+    round_line(d, [(72, 174), (318, 174)], 36, WHITE)
+    _round_arc(d, 318, 132, 42, -90, 90, 36, WHITE)
+    round_line(d, [(64, 268), (398, 268)], 38, (*SKY_HI, 255))
+    _round_arc(d, 398, 226, 42, -90, 90, 38, (*SKY_HI, 255))
+    round_line(d, [(112, 362), (286, 362)], 34, (*CYAN, 255))
+    _round_arc(d, 286, 400, 38, -90, 90, 34, (*CYAN, 255))
+    return img
+
+
+def icon_crickets():
+    """Emerald night soundwave bug/moon icon for Crickets ambience."""
+    img = new_canvas()
+    d = ImageDraw.Draw(img)
+    # Soft night moon crescent behind rhythmic chirp waves
+    mm = Image.new("L", (S, S), 0)
+    md = ImageDraw.Draw(mm)
+    md.ellipse([86, 108, 326, 348], fill=255)
+    md.ellipse([156, 82, 360, 286], fill=0)
+    img.alpha_composite(apply_gradient_mask(mm, VIOLET_HI, SKY, diagonal=True))
+    # Chirp wave bars in bottom-right
+    for (cx, h) in ((296, 88), (356, 152), (416, 104)):
+        round_line(d, [(cx, 336 - h // 2), (cx, 336 + h // 2)], 30, (*EMERALD_HI, 255))
+    return img
+
+
+def icon_bird():
+    """Clean Studio Glass songbird silhouette for Birds ambience."""
+    img = new_canvas()
+    mask = Image.new("L", (S, S), 0)
+    d = ImageDraw.Draw(mask)
+    # Head
+    d.ellipse([268, 102, 386, 220], fill=255)
+    # Plump body + chest
+    d.ellipse([138, 186, 366, 384], fill=255)
+    # Raised tail feather
+    d.polygon(rounded_polygon([(164, 276), (62, 376), (112, 424), (222, 348)], corner_r=14), fill=255)
+    img.alpha_composite(apply_gradient_mask(mask, CYAN, EMERALD, diagonal=True))
+    d2 = ImageDraw.Draw(img)
+    # Golden beak
+    d2.polygon(rounded_polygon([(374, 148), (446, 174), (374, 198)], corner_r=8), fill=(*GOLD_HI, 255))
+    # Wing accent highlight
+    wm = Image.new("L", (S, S), 0)
+    ImageDraw.Draw(wm).chord([154, 198, 326, 356], 160, 355, fill=255)
+    img.alpha_composite(apply_gradient_mask(wm, WHITE[:3], SKY_HI, diagonal=True))
+    # Eye
+    d2.ellipse([322, 140, 350, 168], fill=(*OBSIDIAN, 255))
+    return img
+
+
+def icon_cafe():
+    """Cozy coffee cup with rising steam for Cafe ambience."""
+    img = new_canvas()
+    d = ImageDraw.Draw(img)
+    # Handle
+    _round_arc(d, 364, 288, 56, -75, 75, 34, WHITE)
+    # Cup body
+    cm = Image.new("L", (S, S), 0)
+    ImageDraw.Draw(cm).rounded_rectangle([94, 206, 372, 386], radius=54, fill=255)
+    img.alpha_composite(apply_gradient_mask(cm, AMBER_HI, mix(AMBER, (120, 53, 15), 0.55), diagonal=True))
+    d = ImageDraw.Draw(img)
+    # Saucer
+    round_line(d, [(80, 418), (392, 418)], 34, WHITE)
+    # Steam curls
+    for sx in (172, 232, 292):
+        round_line(d, [(sx, 162), (sx + 16, 124), (sx - 12, 86)], 22, (255, 255, 255, 215))
+    return img
+
+
+def icon_book():
+    """Clean Studio Glass open book for Study / Instrumental."""
+    img = new_canvas()
+    d = ImageDraw.Draw(img)
+    # Left page
+    lp = rounded_polygon([(76, 122), (248, 154), (248, 404), (76, 372)], corner_r=20)
+    d.polygon(lp, fill=WHITE)
+    # Right page
+    rm = Image.new("L", (S, S), 0)
+    ImageDraw.Draw(rm).polygon(rounded_polygon([(264, 154), (436, 122), (436, 372), (264, 404)], corner_r=20), fill=255)
+    img.alpha_composite(apply_gradient_mask(rm, SKY_HI, VIOLET, diagonal=True))
+    d = ImageDraw.Draw(img)
+    round_line(d, [(118, 210), (206, 226)], 18, (*OBSIDIAN, 175))
+    round_line(d, [(118, 272), (206, 288)], 18, (*OBSIDIAN, 175))
+    round_line(d, [(306, 226), (394, 210)], 18, (255, 255, 255, 215))
+    round_line(d, [(306, 288), (394, 272)], 18, (255, 255, 255, 215))
+    return img
+
+
+def icon_cassette():
+    """Retro Studio Glass cassette tape for Retro Classics."""
+    img = new_canvas()
+    bm = Image.new("L", (S, S), 0)
+    ImageDraw.Draw(bm).rounded_rectangle([58, 132, 454, 386], radius=40, fill=255)
+    img.alpha_composite(apply_gradient_mask(bm, VIOLET_HI, mix(VIOLET, OBSIDIAN_LO, 0.45), diagonal=True))
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle([62, 136, 450, 382], radius=38, outline=(255, 255, 255, 110), width=10)
+    d.rounded_rectangle([104, 178, 408, 304], radius=24, fill=(*OBSIDIAN, 230))
+    for rx in (180, 332):
+        d.ellipse([rx - 44, 196, rx + 44, 284], fill=WHITE)
+        d.ellipse([rx - 18, 222, rx + 18, 258], fill=(*OBSIDIAN, 255))
+    d.polygon([(142, 386), (176, 332), (336, 332), (370, 386)], fill=(*OBSIDIAN, 215))
+    return img
+
+
+def icon_leaf():
+    """Serene emerald leaf for Peaceful / Chill Mode."""
+    mask = Image.new("L", (S, S), 0)
+    d = ImageDraw.Draw(mask)
+    pts = []
+    for i in range(60):
+        t = i / 59
+        x = 96 + 320 * t
+        w = 152 * math.sin(t * math.pi)
+        pts.append((x, 256 - w))
+    for i in range(59, -1, -1):
+        t = i / 59
+        x = 96 + 320 * t
+        w = 152 * math.sin(t * math.pi)
+        pts.append((x, 256 + w * 0.78))
+    d.polygon(pts, fill=255)
+    img = apply_gradient_mask(mask, EMERALD_HI, EMERALD, diagonal=True)
+    # Center vein & stem
+    d2 = ImageDraw.Draw(img)
+    round_line(d2, [(88, 334), (206, 258), (378, 210)], 24, WHITE)
+    return img
+
+
+def icon_wave():
+    """Smooth neon ocean/audio wave for Vaporwave & Tremolo."""
+    img = new_canvas()
+    d = ImageDraw.Draw(img)
+    for y_off, col in ((-54, CYAN), (36, VIOLET_HI)):
+        pts = []
+        for i in range(40):
+            t = i / 39
+            x = 58 + t * 396
+            y = 256 + y_off + math.sin(t * math.tau * 1.5) * 48
+            pts.append((x, y))
+        round_line(d, pts, 38, (*col, 255))
+    return img
+
+
+def icon_galaxy():
+    """Swirling violet-cyan spiral galaxy for Slowed+Reverb & Rotation."""
+    img = new_canvas()
+    d = ImageDraw.Draw(img)
+    for arm_off, col in ((0, VIOLET_HI), (180, CYAN)):
+        pts = []
+        for i in range(48):
+            t = i / 47
+            ang = math.radians(arm_off + t * 330)
+            r = 22 + t * 184
+            pts.append((C + math.cos(ang) * r, C + math.sin(ang) * r))
+        round_line(d, pts, 30, (*col, 255))
+    d.ellipse([C - 40, C - 40, C + 40, C + 40], fill=WHITE)
+    return img
+
+
+def icon_dice():
+    """Crisp Studio Glass die for Regenerate button."""
+    img = badge_base(VIOLET_HI, mix(VIOLET, SKY, 0.35), pad=64, radius=84)
+    d = ImageDraw.Draw(img)
+    for px, py in ((168, 168), (344, 168), (256, 256), (168, 344), (344, 344)):
+        d.ellipse([px - 32, py - 32, px + 32, py + 32], fill=WHITE)
+    return img
+
+
+def icon_bell():
+    """Golden notification bell for Reminders."""
+    img = new_canvas()
+    d = ImageDraw.Draw(img)
+    bm = Image.new("L", (S, S), 0)
+    bd = ImageDraw.Draw(bm)
+    bd.chord([118, 92, 394, 376], 180, 360, fill=255)
+    bd.rounded_rectangle([118, 224, 394, 348], radius=24, fill=255)
+    bd.rounded_rectangle([74, 326, 438, 386], radius=30, fill=255)
+    img.alpha_composite(apply_gradient_mask(bm, GOLD_HI, AMBER, diagonal=True))
+    d = ImageDraw.Draw(img)
+    d.ellipse([232, 60, 280, 108], fill=(*GOLD_HI, 255))
+    d.chord([204, 366, 308, 456], 0, 180, fill=WHITE)
+    return img
+
+
+def _medal(c_top, c_bot, ribbon_top, ribbon_bot, rank_text):
+    img = new_canvas()
+    d = ImageDraw.Draw(img)
+    # Two top ribbons
+    rm = Image.new("L", (S, S), 0)
+    rd = ImageDraw.Draw(rm)
+    rd.polygon([(142, 64), (218, 64), (256, 206), (186, 214)], fill=255)
+    rd.polygon([(370, 64), (294, 64), (256, 206), (326, 214)], fill=255)
+    img.alpha_composite(apply_gradient_mask(rm, ribbon_top, ribbon_bot, diagonal=True))
+    # Medal disc
+    dm = Image.new("L", (S, S), 0)
+    ImageDraw.Draw(dm).ellipse([112, 168, 400, 456], fill=255)
+    img.alpha_composite(apply_gradient_mask(dm, c_top, c_bot, diagonal=True))
+    d = ImageDraw.Draw(img)
+    d.ellipse([118, 174, 394, 450], outline=WHITE, width=12)
+    font = load_font(156, bold=True)
+    bbox = d.textbbox((0, 0), rank_text, font=font)
+    tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
+    d.text((C - tw / 2, 312 - th / 2 - bbox[1]), rank_text, font=font, fill=(*OBSIDIAN, 235))
+    return img
+
+
+def icon_medal_gold():
+    return _medal(GOLD_HI, AMBER, ROSE_HI, CRIMSON, "1")
+
+
+def icon_medal_silver():
+    return _medal(WHITE[:3], (148, 163, 184), SKY_HI, SKY, "2")
+
+
+def icon_medal_bronze():
+    return _medal((251, 191, 140), (180, 83, 9), VIOLET_HI, VIOLET, "3")
+
+
+def icon_snail():
+    """Minimal Studio Glass snail for Slowmode."""
+    img = new_canvas()
+    d = ImageDraw.Draw(img)
+    # Body
+    round_line(d, [(106, 368), (384, 368), (420, 290)], 56, (*EMERALD_HI, 255))
+    # Antennae
+    round_line(d, [(402, 272), (434, 186)], 18, WHITE)
+    round_line(d, [(376, 266), (376, 178)], 18, WHITE)
+    # Spiral shell
+    sm = Image.new("L", (S, S), 0)
+    ImageDraw.Draw(sm).ellipse([92, 134, 336, 378], fill=255)
+    img.alpha_composite(apply_gradient_mask(sm, AMBER_HI, ROSE, diagonal=True))
+    d = ImageDraw.Draw(img)
+    _round_arc(d, 214, 256, 70, 0, 280, 22, (*OBSIDIAN, 175))
+    d.ellipse([198, 240, 230, 272], fill=(*OBSIDIAN, 185))
+    return img
+
+
+def icon_thumbsup():
+    """Clean Studio Glass thumbs up."""
+    img = new_canvas()
+    d = ImageDraw.Draw(img)
+    # Cuff
+    d.rounded_rectangle([72, 232, 152, 412], radius=24, fill=(*VIOLET_HI, 255))
+    # Hand + raised thumb
+    hm = Image.new("L", (S, S), 0)
+    hd = ImageDraw.Draw(hm)
+    hd.rounded_rectangle([176, 220, 412, 412], radius=56, fill=255)
+    hd.rounded_rectangle([210, 86, 304, 268], radius=46, fill=255)
+    img.alpha_composite(apply_gradient_mask(hm, GOLD_HI, AMBER, diagonal=True))
+    return img
+
+
+def icon_ping():
+    """Crisp Studio Glass ping-pong paddle & ball."""
+    img = new_canvas()
+    d = ImageDraw.Draw(img)
+    round_line(d, [(200, 326), (98, 428)], 54, (*AMBER_HI, 255))
+    pm = Image.new("L", (S, S), 0)
+    ImageDraw.Draw(pm).ellipse([126, 98, 376, 348], fill=255)
+    img.alpha_composite(apply_gradient_mask(pm, ROSE_HI, CRIMSON, diagonal=True))
+    d = ImageDraw.Draw(img)
+    d.ellipse([348, 86, 444, 182], fill=WHITE, outline=(*GOLD_HI, 255), width=8)
+    return img
+
+
+def icon_eightball():
+    """Glossy obsidian Magic 8-Ball."""
+    img = _orb_dot((71, 85, 105), (15, 23, 42))
+    d = ImageDraw.Draw(img)
+    d.ellipse([178, 178, 334, 334], fill=WHITE)
+    font = load_font(128, bold=True)
+    bbox = d.textbbox((0, 0), "8", font=font)
+    tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
+    d.text((C - tw / 2, C - th / 2 - bbox[1]), "8", font=font, fill=(*OBSIDIAN, 255))
+    return img
+
+
+def icon_skull():
+    """Minimal Studio Glass skull for Pure Rivals."""
+    img = new_canvas()
+    d = ImageDraw.Draw(img)
+    d.ellipse([104, 72, 408, 344], fill=WHITE)
+    d.rounded_rectangle([168, 286, 344, 424], radius=40, fill=WHITE)
+    d.ellipse([156, 176, 238, 258], fill=(*OBSIDIAN, 255))
+    d.ellipse([274, 176, 356, 258], fill=(*OBSIDIAN, 255))
+    d.polygon([(256, 258), (234, 304), (278, 304)], fill=(*OBSIDIAN, 255))
+    for tx in (216, 256, 296):
+        round_line(d, [(tx, 372), (tx, 420)], 18, (*OBSIDIAN, 220))
+    return img
+
+
+def icon_ice():
+    """Faceted electric cyan ice cube for Friendzone Alert."""
+    img = new_canvas()
+    m = Image.new("L", (S, S), 0)
+    ImageDraw.Draw(m).rounded_rectangle([84, 84, 428, 428], radius=76, fill=255)
+    img.alpha_composite(apply_gradient_mask(m, (224, 247, 255), SKY, diagonal=True))
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle([88, 88, 424, 424], radius=74, outline=WHITE, width=12)
+    round_line(d, [(138, 184), (222, 128)], 24, (255, 255, 255, 195))
+    round_line(d, [(154, 280), (318, 168)], 18, (255, 255, 255, 125))
+    return img
+
+
 STATIC_BUILDERS = {
     "ml_play": icon_play,
     "ml_pause": icon_pause,
@@ -914,6 +1493,46 @@ STATIC_BUILDERS = {
     "ml_globe": icon_globe,
     "ml_mic": icon_mic,
     "ml_radio": icon_radio,
+    # Menu & item pack (39)
+    "ml_palm": icon_palm,
+    "ml_clapper": icon_clapper,
+    "ml_drama": icon_drama,
+    "ml_flower": icon_flower,
+    "ml_purple_heart": icon_purple_heart,
+    "ml_sakura": icon_sakura,
+    "ml_dance": icon_dance,
+    "ml_moon": icon_moon,
+    "ml_guitar": icon_guitar,
+    "ml_dumbbell": icon_dumbbell,
+    "ml_cloud": icon_cloud,
+    "ml_broken_heart": icon_broken_heart,
+    "ml_cassette": icon_cassette,
+    "ml_leaf": icon_leaf,
+    "ml_book": icon_book,
+    "ml_wave": icon_wave,
+    "ml_galaxy": icon_galaxy,
+    "ml_rain": icon_rain,
+    "ml_thunder": icon_thunder,
+    "ml_wind": icon_wind,
+    "ml_crickets": icon_crickets,
+    "ml_bird": icon_bird,
+    "ml_cafe": icon_cafe,
+    "ml_dot_green": icon_dot_green,
+    "ml_dot_gold": icon_dot_gold,
+    "ml_dot_orange": icon_dot_orange,
+    "ml_dot_red": icon_dot_red,
+    "ml_dice": icon_dice,
+    "ml_bell": icon_bell,
+    "ml_medal_gold": icon_medal_gold,
+    "ml_medal_silver": icon_medal_silver,
+    "ml_medal_bronze": icon_medal_bronze,
+    "ml_snail": icon_snail,
+    "ml_thumbsup": icon_thumbsup,
+    "ml_ping": icon_ping,
+    "ml_eightball": icon_eightball,
+    "ml_ship_heart": icon_ship_heart,
+    "ml_skull": icon_skull,
+    "ml_ice": icon_ice,
 }
 
 

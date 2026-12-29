@@ -612,7 +612,7 @@ async def slowmode(ctx, seconds: int):
     except Exception as e:
         await ctx.send(f"{EMOJI['cross']} Couldn't set slowmode: {e}")
         return
-    await ctx.send(f"🐌 Slowmode set to **{seconds}s**." if seconds else "🐌 Slowmode disabled.")
+    await ctx.send(f"{EMOJI['snail']} Slowmode set to **{seconds}s**." if seconds else f"{EMOJI['snail']} Slowmode disabled.")
 
 
 @bot.command(name="deletecase", aliases=["delcase"])

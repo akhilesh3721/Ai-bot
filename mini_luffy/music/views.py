@@ -34,6 +34,7 @@ from .playlists import MAX_TRACKS_PER_PLAYLIST, _mutable_user_playlists, get_use
 from .settings import (
     auto_lyrics_enabled,
     autoplay_enabled,
+    controls_visible,
     fairplay_enabled,
     guild_effect,
     guild_pitch,
@@ -51,12 +52,12 @@ EFFECT_CHOICES = [
     ("off", "Flat (Off)", "Clear active audio filter preset", EMOJI["volume_mute"]),
     ("bassboost", "Bassboost", "Punchy low-end boost", EMOJI["volumeup"]),
     ("nightcore", "Nightcore", "Faster tempo + higher pitch", EMOJI["bolt"]),
-    ("vaporwave", "Vaporwave", "Slowed + dreamy pitch down", "🌊"),
+    ("vaporwave", "Vaporwave", "Slowed + dreamy pitch down", EMOJI["wave"]),
     ("8d", "8D Audio", "Smooth rotating surround pan", EMOJI["musicplayer"]),
-    ("rotation", "Rotation", "Stronger left-right pan sweep", "🌀"),
+    ("rotation", "Rotation", "Stronger left-right pan sweep", EMOJI["galaxy"]),
     ("treble", "Treble Boost", "Crisp vocal and hi-hat sparkle", EMOJI["sparkle_anim"]),
     ("karaoke", "Karaoke", "Vocal reduction filter", EMOJI["mic"]),
-    ("tremolo", "Tremolo", "Rhythmic volume pulse", "〰️"),
+    ("tremolo", "Tremolo", "Rhythmic volume pulse", EMOJI["wave"]),
     ("vibrato", "Vibrato", "Wobbly pitch modulation", EMOJI["note_float"]),
 ]
 
@@ -255,7 +256,7 @@ class EffectSelect(discord.ui.Select):
             )
             for val, label, desc, emoji in EFFECT_CHOICES
         ]
-        super().__init__(placeholder="🎚️ Choose an Audio FX / Filter preset...", options=options, row=0)
+        super().__init__(placeholder="Choose an Audio FX / Filter preset...", options=options, row=0)
 
     async def callback(self, interaction: discord.Interaction):
         if not await self.panel._dj_ok(interaction):
@@ -479,18 +480,38 @@ class FullMusicControlsView(LuffyPanel):
 
 
 class MusicControlView(LuffyPanel):
-    """Compact Studio Glass transport + quick deck attached to the second Now Playing container.
+    """Studio Glass Now Playing controls with a compact Show/Hide Controls toggle.
     Open to everyone unless a DJ role is set."""
-    split_containers = True
+    split_containers = False
 
     def __init__(self, guild_id):
         super().__init__(timeout=None)
         self.guild_id = guild_id
         self.message = None
         self._last_track = None
+        self._all_controls = list(self.controls)
+        self._apply_controls_visibility()
+
+    def _apply_controls_visibility(self):
+        show = bool(controls_visible.get(self.guild_id))
+        toggle_btn = self.control_by_name("toggle_controls_btn")
+        self.split_containers = show
+        if show:
+            self.controls = list(self._all_controls)
+            if toggle_btn is not None:
+                toggle_btn.label = "Hide Controls"
+                toggle_btn.style = discord.ButtonStyle.secondary
+                toggle_btn.row = 2
+        else:
+            self.controls = [toggle_btn] if toggle_btn is not None else []
+            if toggle_btn is not None:
+                toggle_btn.label = "Show Controls"
+                toggle_btn.style = discord.ButtonStyle.primary
+                toggle_btn.row = 0
 
     def sync(self, player):
-        """Synchronize button labels, emojis, colors, and disabled states with live playback."""
+        """Synchronize button labels, emojis, colors, visibility, and disabled states with live playback."""
+        self._apply_controls_visibility()
         on, off = discord.ButtonStyle.success, discord.ButtonStyle.secondary
         mode = getattr(getattr(player, "queue", None), "mode", wavelink.QueueMode.normal)
         loop_btn = self.control_by_name("loop_btn")
@@ -775,6 +796,19 @@ class MusicControlView(LuffyPanel):
         player = self._get_player(interaction)
         panel = FullMusicControlsView(self.guild_id, player=player)
         await interaction.response.send_message(view=panel, ephemeral=True)
+
+    @panel_button(label="Show Controls", emoji=EMOJI["settings"], style=discord.ButtonStyle.primary, row=2)
+    async def toggle_controls_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        controls_visible[self.guild_id] = not controls_visible.get(self.guild_id)
+        save_music_settings()
+        player = self._get_player(interaction)
+        await interaction.response.defer()
+        if player is None or not player.current:
+            self._apply_controls_visibility()
+            await interaction.edit_original_response(view=self)
+            return
+        state_lbl = "shown" if controls_visible[self.guild_id] else "hidden"
+        await _refresh_after_action(interaction, player, f"{EMOJI['settings']} Controls {state_lbl}.")
 
 
 QUEUE_PAGE_SIZE = 10

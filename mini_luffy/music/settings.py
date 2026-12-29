@@ -213,6 +213,7 @@ vc_status_playing = defaultdict(lambda: None)  # guild_id -> custom template str
 vc_status_idle = defaultdict(lambda: None)     # guild_id -> custom template string or None
 vc_status_enabled = defaultdict(lambda: True)  # guild_id -> whether auto VC status updates are enabled
 auto_lyrics_enabled = defaultdict(bool)        # guild_id -> auto-send live synced lyrics on track start
+controls_visible = defaultdict(bool)           # guild_id -> show expanded transport controls on Now Playing card
 
 def save_music_settings():
     state = {}
@@ -220,7 +221,7 @@ def save_music_settings():
         list(guild_effect.keys()) + list(guild_speed.keys()) + list(guild_pitch.keys())
         + list(fairplay_enabled.keys()) + list(persistent_247.keys()) + list(autoplay_enabled.keys())
         + list(vc_status_playing.keys()) + list(vc_status_idle.keys()) + list(vc_status_enabled.keys())
-        + list(auto_lyrics_enabled.keys())
+        + list(auto_lyrics_enabled.keys()) + list(controls_visible.keys())
     )
     try:
         all_guild_ids.update(g.id for g in bot.guilds if g.voice_client is not None)
@@ -242,6 +243,7 @@ def save_music_settings():
             "vc_status_idle": vc_status_idle[guild_id],
             "vc_status_enabled": bool(vc_status_enabled[guild_id]),
             "auto_lyrics": bool(auto_lyrics_enabled[guild_id]),
+            "controls_visible": bool(controls_visible[guild_id]),
         }
     _saved_settings.clear()
     _saved_settings.update(state)
@@ -273,3 +275,4 @@ for _gid, _data in list(_saved_settings.items()):
     vc_status_idle[_gid] = _vi[:400] if isinstance(_vi, str) and _vi.strip() else None
     vc_status_enabled[_gid] = _data.get("vc_status_enabled") is not False
     auto_lyrics_enabled[_gid] = _data.get("auto_lyrics") is True
+    controls_visible[_gid] = _data.get("controls_visible") is True

@@ -45,31 +45,31 @@ FX_CYCLE = (None, "bassboost", "nightcore", "vaporwave", "8d")
 
 LANGUAGES = [
     ("any", "Any Language", "Mix across languages", EMOJI["globe"]),
-    ("malayalam", "Malayalam", "Mollywood melodies, beats & vibes", "🌴"),
-    ("tamil", "Tamil", "Kollywood hits, Yuvan, ARR & Anirudh", "🎬"),
-    ("hindi", "Hindi", "Bollywood, indie & late-night hits", "🎭"),
+    ("malayalam", "Malayalam", "Mollywood melodies, beats & vibes", EMOJI["palm"]),
+    ("tamil", "Tamil", "Kollywood hits, Yuvan, ARR & Anirudh", EMOJI["clapper"]),
+    ("hindi", "Hindi", "Bollywood, indie & late-night hits", EMOJI["drama"]),
     ("english", "English", "Global pop, hip-hop, rock & chill", EMOJI["globe"]),
     ("telugu", "Telugu", "Tollywood bangers & classics", EMOJI["bolt"]),
-    ("kannada", "Kannada", "Sandalwood melodies & hits", "🌺"),
+    ("kannada", "Kannada", "Sandalwood melodies & hits", EMOJI["flower"]),
     ("punjabi", "Punjabi", "High-energy bhangra & hip-hop", EMOJI["fire_anim"]),
-    ("korean", "Korean (K-Pop)", "K-Pop, K-R&B & OST vibes", "💜"),
-    ("japanese", "Japanese (J-Pop)", "Anime openings, J-Pop & city pop", "🌸"),
-    ("spanish", "Spanish", "Latin pop, reggaeton & chill", "💃"),
+    ("korean", "Korean (K-Pop)", "K-Pop, K-R&B & OST vibes", EMOJI["purple_heart"]),
+    ("japanese", "Japanese (J-Pop)", "Anime openings, J-Pop & city pop", EMOJI["sakura"]),
+    ("spanish", "Spanish", "Latin pop, reggaeton & chill", EMOJI["dance"]),
 ]
 
 GENRES = [
     ("any", "Any Vibe", "Balanced mix of popular tracks", EMOJI["note"]),
-    ("lofi chill", "Lo-Fi & Chill", "Warm, calm beats to relax or code", "🌙"),
+    ("lofi chill", "Lo-Fi & Chill", "Warm, calm beats to relax or code", EMOJI["moon"]),
     ("pop hits", "Pop & Hits", "Upbeat, catchy mainstream favorites", EMOJI["sparkle_anim"]),
-    ("melody acoustic", "Melody & Acoustic", "Soft vocals, guitar & warm hooks", "🎸"),
+    ("melody acoustic", "Melody & Acoustic", "Soft vocals, guitar & warm hooks", EMOJI["guitar"]),
     ("hip hop rap", "Hip-Hop & Rap", "Bars, bass & modern flow", EMOJI["mic"]),
-    ("phonk workout gym", "Phonk / Gym", "Hard-hitting hype & PR energy", "💪"),
-    ("indie", "Indie & Dreamy", "Alt, bedroom pop & mellow grooves", "☁️"),
+    ("phonk workout gym", "Phonk / Gym", "Hard-hitting hype & PR energy", EMOJI["dumbbell"]),
+    ("indie", "Indie & Dreamy", "Alt, bedroom pop & mellow grooves", EMOJI["cloud"]),
     ("party dance edm", "Party & EDM", "Dancefloor drops & high tempo", EMOJI["party_anim"]),
-    ("sad emotional late night", "Sad & Late Night", "Heartbreak, rain & 2 AM feelings", "💔"),
-    ("retro classics", "Retro Classics", "Timeless throwback anthems", "📼"),
-    ("peaceful calm", "Peaceful & Calm", "Soothing ambient & gentle tracks", "🕊️"),
-    ("instrumental study", "Instrumental / Study", "Focus-friendly beats without vocals", "📚"),
+    ("sad emotional late night", "Sad & Late Night", "Heartbreak, rain & 2 AM feelings", EMOJI["broken_heart"]),
+    ("retro classics", "Retro Classics", "Timeless throwback anthems", EMOJI["cassette"]),
+    ("peaceful calm", "Peaceful & Calm", "Soothing ambient & gentle tracks", EMOJI["leaf"]),
+    ("instrumental study", "Instrumental / Study", "Focus-friendly beats without vocals", EMOJI["book"]),
 ]
 
 STYLES = [
@@ -78,8 +78,8 @@ STYLES = [
     ("2010s hits", "2010s Throwbacks", "Golden era hits from 2010–2019", EMOJI["sparkle_anim"]),
     ("2000s nostalgic", "2000s Nostalgia", "Classic 2000s favorites", EMOJI["vinyl"]),
     ("90s evergreen", "90s Classics", "Evergreen 90s nostalgia", EMOJI["radio"]),
-    ("acoustic unplugged", "Acoustic / Unplugged", "Stripped-back live & raw versions", "🪕"),
-    ("slowed reverb", "Slowed + Reverb", "Dreamy slowed-down edits", "🌌"),
+    ("acoustic unplugged", "Acoustic / Unplugged", "Stripped-back live & raw versions", EMOJI["guitar"]),
+    ("slowed reverb", "Slowed + Reverb", "Dreamy slowed-down edits", EMOJI["galaxy"]),
     ("nightcore sped up", "Sped Up / Nightcore", "Fast upbeat edits", EMOJI["bolt"]),
 ]
 

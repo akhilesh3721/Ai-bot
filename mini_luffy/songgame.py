@@ -227,7 +227,7 @@ async def guessthesongleaderboard(ctx):
         await ctx.send(f"{EMOJI['cross']} No one's scored yet — play a round with `,guessthesong`!")
         return
     top_pts = max(1, ranked[0][1])
-    medals = {0: "🥇", 1: "🥈", 2: "🥉"}
+    medals = {0: EMOJI["medal_gold"], 1: EMOJI["medal_silver"], 2: EMOJI["medal_bronze"]}
     lines = []
     for i, (user_id, points) in enumerate(ranked[:10]):
         member = ctx.guild.get_member(user_id)

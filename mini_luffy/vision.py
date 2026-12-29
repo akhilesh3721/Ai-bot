@@ -76,7 +76,7 @@ def vision_error_reply(error):
     text = str(error).lower()
     if is_transient_vision_error(error):
         return (
-            "🛡️ Image analysis is temporarily unavailable right now "
+            f"{EMOJI['adminpanel']} Image analysis is temporarily unavailable right now "
             "(provider safety/service outage, not your image). Please try again later."
         )
     if "429" in text or "rate limit" in text or "quota" in text or "resource_exhausted" in text:

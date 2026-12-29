@@ -34,13 +34,13 @@ async def ping(ctx):
     api_ms = round((time.monotonic() - t0) * 1000)
 
     if gateway_ms < 80:
-        color, health = ACCENT_SUCCESS, "🟢 Excellent"
+        color, health = ACCENT_SUCCESS, f"{EMOJI['dot_green']} Excellent"
     elif gateway_ms < 150:
-        color, health = ACCENT_GOLD, "🟡 Good"
+        color, health = ACCENT_GOLD, f"{EMOJI['dot_gold']} Good"
     elif gateway_ms < 250:
-        color, health = ACCENT_WARN, "🟠 Fair"
+        color, health = ACCENT_WARN, f"{EMOJI['dot_orange']} Fair"
     else:
-        color, health = ACCENT_DANGER, "🔴 High latency"
+        color, health = ACCENT_DANGER, f"{EMOJI['dot_red']} High latency"
 
     uptime = format_uptime(time.time() - getattr(bot, "started_at", time.time()))
     try:
@@ -50,7 +50,7 @@ async def ping(ctx):
     except Exception:
         lavalink_text = "`—`"
 
-    embed = discord.Embed(title="🏓 Pong!", description=f"Connection status: **{health}**", color=color)
+    embed = discord.Embed(title=f"{EMOJI['ping']} Pong!", description=f"Connection status: **{health}**", color=color)
     embed.set_author(name="SYSTEM DIAGNOSTICS")
     embed.add_field(name="Gateway", value=f"`{gateway_ms} ms`", inline=True)
     embed.add_field(name="API RTT", value=f"`{api_ms} ms`", inline=True)
@@ -260,7 +260,7 @@ async def remember(ctx, *, text):
     action = parse_remember_command(text) or {"type": "fact", "value": text}
     if action["type"] == "nickname":
         await asyncio.to_thread(set_nickname, ctx.author.id, ctx.author.name, action["value"])
-        await ctx.send(f"Got it, I'll call you **{action['value']}** from now on 👍")
+        await ctx.send(f"Got it, I'll call you **{action['value']}** from now on {EMOJI['thumbsup']}")
     else:
         await asyncio.to_thread(remember_fact, ctx.author.id, ctx.author.name, action["value"])
         await ctx.send(f"Saved! I'll remember: *{action['value']}*")
@@ -285,7 +285,7 @@ class ImageResultView(LuffyPanel):
         self.seed = seed
         super().__init__(timeout=180, embed=_build_image_embed(prompt, seed, author_name))
 
-    @panel_button(label="Regenerate", emoji="🎲", style=discord.ButtonStyle.primary)
+    @panel_button(label="Regenerate", emoji=EMOJI["dice"], style=discord.ButtonStyle.primary)
     async def regen_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if interaction.user.id != self.author_id:
             await interaction.response.send_message("Run `,image` with your own prompt to generate variations!", ephemeral=True)

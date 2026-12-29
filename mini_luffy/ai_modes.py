@@ -18,7 +18,7 @@ MODE_META = {
         "PERSONALITY  •  HIGH CHAOS",
     ),
     "chill": (
-        "🌿 Chill Mode: ON",
+        f"{EMOJI['leaf']} Chill Mode: ON",
         "no stress, no rush, everything's fine. mention me or reply whenever.\n"
         "`{p}mode cook` for spice again, `{p}mode normal` to reset.",
         ACCENT_CHILL,

@@ -518,14 +518,14 @@ async def playnext(ctx, *, query: str):
 
 
 AMBIENCE_PRESETS = {
-    "rain": ("heavy rain sounds ambience 1 hour", "🌧️", "Heavy rain for focus or sleep"),
-    "thunder": ("thunderstorm sounds ambience", "⛈️", "Rolling thunder & storm ambience"),
-    "fire": ("crackling fireplace sounds ambience", "🔥", "Warm cozy fireplace crackle"),
-    "wind": ("wind sounds ambience", "💨", "Calm breeze & drifting wind"),
-    "crickets": ("crickets night sounds ambience", "🦗", "Quiet summer night crickets"),
-    "birds": ("birds chirping forest ambience", "🐦", "Morning forest birdsong"),
-    "cafe": ("coffee shop ambience chatter sounds", "☕", "Cozy café murmur & espresso"),
-    "study": ("lofi study beats ambience", "📚", "Chill lo-fi beats for deep focus"),
+    "rain": ("heavy rain sounds ambience 1 hour", EMOJI["rain"], "Heavy rain for focus or sleep"),
+    "thunder": ("thunderstorm sounds ambience", EMOJI["thunder"], "Rolling thunder & storm ambience"),
+    "fire": ("crackling fireplace sounds ambience", EMOJI["fire_anim"], "Warm cozy fireplace crackle"),
+    "wind": ("wind sounds ambience", EMOJI["wind"], "Calm breeze & drifting wind"),
+    "crickets": ("crickets night sounds ambience", EMOJI["crickets"], "Quiet summer night crickets"),
+    "birds": ("birds chirping forest ambience", EMOJI["bird"], "Morning forest birdsong"),
+    "cafe": ("coffee shop ambience chatter sounds", EMOJI["cafe"], "Cozy café murmur & espresso"),
+    "study": ("lofi study beats ambience", EMOJI["book"], "Chill lo-fi beats for deep focus"),
 }
 
 
