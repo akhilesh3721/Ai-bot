@@ -108,7 +108,7 @@ async def handle_song_guess(message):
     try:
         await message.channel.send(
             embed=text_embed(
-                f"🎉 {message.author.mention} got it! The song was **{game['title']}** "
+                f"{EMOJI['party_anim']} {message.author.mention} got it! The song was **{game['title']}** "
                 f"by **{game['artist']}**. (+1 point)"
             )
         )
@@ -125,14 +125,14 @@ async def handle_song_guess(message):
 @commands.guild_only()
 async def guessthesong(ctx):
     if ctx.guild.id in active_games:
-        await ctx.send("❌ A round is already active in this server!")
+        await ctx.send(f"{EMOJI['cross']} A round is already active in this server!")
         return
 
     player = await ensure_voice(ctx)
     if player is None:
         return
     if player.playing or not player.queue.is_empty:
-        await ctx.send("❌ Stop the current music/queue first with `,stop` before starting a minigame.")
+        await ctx.send(f"{EMOJI['cross']} Stop the current music/queue first with `,stop` before starting a minigame.")
         return
 
     title, artist = random.choice(GUESS_SONG_POOL)
@@ -141,13 +141,13 @@ async def guessthesong(ctx):
     # Re-check after the awaited search: another user's round may have started and
     # registered while this one was still searching.
     if ctx.guild.id in active_games:
-        await ctx.send("❌ A round is already active in this server!")
+        await ctx.send(f"{EMOJI['cross']} A round is already active in this server!")
         return
     if result is None or isinstance(result, wavelink.Playlist):
-        await ctx.send("❌ Couldn't load a song for this round - try again.")
+        await ctx.send(f"{EMOJI['cross']} Couldn't load a song for this round - try again.")
         return
     if player.playing or not player.queue.is_empty:
-        await ctx.send("❌ The queue isn't empty anymore - stop playback first.")
+        await ctx.send(f"{EMOJI['cross']} The queue isn't empty anymore - stop playback first.")
         return
 
     guessing_active[ctx.guild.id] = True
@@ -183,7 +183,7 @@ async def guessthesong(ctx):
         if not isinstance(e, Exception):
             raise
         try:
-            await ctx.send(f"❌ Couldn't play the clip: {e}")
+            await ctx.send(f"{EMOJI['cross']} Couldn't play the clip: {e}")
         except Exception:
             pass
         return
@@ -203,7 +203,7 @@ async def guessthesong(ctx):
 
     if game and game.get("winner") is None:
         try:
-            await ctx.send(f"⏰ Time's up! The song was **{title}** by **{artist}**.")
+            await ctx.send(f"{EMOJI['timeout']} Time's up! The song was **{title}** by **{artist}**.")
         except Exception:
             pass
 
@@ -224,7 +224,7 @@ async def guessthesongleaderboard(ctx):
         ranked.append((uid, pts))
     ranked.sort(key=lambda kv: kv[1], reverse=True)
     if not ranked:
-        await ctx.send("❌ No one's scored yet — play a round with `,guessthesong`!")
+        await ctx.send(f"{EMOJI['cross']} No one's scored yet — play a round with `,guessthesong`!")
         return
     top_pts = max(1, ranked[0][1])
     medals = {0: "🥇", 1: "🥈", 2: "🥉"}

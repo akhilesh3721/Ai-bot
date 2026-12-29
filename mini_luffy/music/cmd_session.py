@@ -44,28 +44,28 @@ SIZE_CYCLE = (5, 10, 15, 20)
 FX_CYCLE = (None, "bassboost", "nightcore", "vaporwave", "8d")
 
 LANGUAGES = [
-    ("any", "Any Language", "Mix across languages", "🌐"),
+    ("any", "Any Language", "Mix across languages", EMOJI["globe"]),
     ("malayalam", "Malayalam", "Mollywood melodies, beats & vibes", "🌴"),
     ("tamil", "Tamil", "Kollywood hits, Yuvan, ARR & Anirudh", "🎬"),
     ("hindi", "Hindi", "Bollywood, indie & late-night hits", "🎭"),
-    ("english", "English", "Global pop, hip-hop, rock & chill", "🌍"),
-    ("telugu", "Telugu", "Tollywood bangers & classics", "⚡"),
+    ("english", "English", "Global pop, hip-hop, rock & chill", EMOJI["globe"]),
+    ("telugu", "Telugu", "Tollywood bangers & classics", EMOJI["bolt"]),
     ("kannada", "Kannada", "Sandalwood melodies & hits", "🌺"),
-    ("punjabi", "Punjabi", "High-energy bhangra & hip-hop", "🔥"),
+    ("punjabi", "Punjabi", "High-energy bhangra & hip-hop", EMOJI["fire_anim"]),
     ("korean", "Korean (K-Pop)", "K-Pop, K-R&B & OST vibes", "💜"),
     ("japanese", "Japanese (J-Pop)", "Anime openings, J-Pop & city pop", "🌸"),
     ("spanish", "Spanish", "Latin pop, reggaeton & chill", "💃"),
 ]
 
 GENRES = [
-    ("any", "Any Vibe", "Balanced mix of popular tracks", "🎵"),
+    ("any", "Any Vibe", "Balanced mix of popular tracks", EMOJI["note"]),
     ("lofi chill", "Lo-Fi & Chill", "Warm, calm beats to relax or code", "🌙"),
-    ("pop hits", "Pop & Hits", "Upbeat, catchy mainstream favorites", "✨"),
+    ("pop hits", "Pop & Hits", "Upbeat, catchy mainstream favorites", EMOJI["sparkle_anim"]),
     ("melody acoustic", "Melody & Acoustic", "Soft vocals, guitar & warm hooks", "🎸"),
-    ("hip hop rap", "Hip-Hop & Rap", "Bars, bass & modern flow", "🎤"),
+    ("hip hop rap", "Hip-Hop & Rap", "Bars, bass & modern flow", EMOJI["mic"]),
     ("phonk workout gym", "Phonk / Gym", "Hard-hitting hype & PR energy", "💪"),
     ("indie", "Indie & Dreamy", "Alt, bedroom pop & mellow grooves", "☁️"),
-    ("party dance edm", "Party & EDM", "Dancefloor drops & high tempo", "🪩"),
+    ("party dance edm", "Party & EDM", "Dancefloor drops & high tempo", EMOJI["party_anim"]),
     ("sad emotional late night", "Sad & Late Night", "Heartbreak, rain & 2 AM feelings", "💔"),
     ("retro classics", "Retro Classics", "Timeless throwback anthems", "📼"),
     ("peaceful calm", "Peaceful & Calm", "Soothing ambient & gentle tracks", "🕊️"),
@@ -73,14 +73,14 @@ GENRES = [
 ]
 
 STYLES = [
-    ("any", "Any Era / Version", "Original studio releases", "🎧"),
-    ("latest 2025 2026", "Latest Hits", "Fresh & trending tracks", "🆕"),
-    ("2010s hits", "2010s Throwbacks", "Golden era hits from 2010–2019", "✨"),
-    ("2000s nostalgic", "2000s Nostalgia", "Classic 2000s favorites", "💿"),
-    ("90s evergreen", "90s Classics", "Evergreen 90s nostalgia", "📻"),
+    ("any", "Any Era / Version", "Original studio releases", EMOJI["musicplayer"]),
+    ("latest 2025 2026", "Latest Hits", "Fresh & trending tracks", EMOJI["sparkle_anim"]),
+    ("2010s hits", "2010s Throwbacks", "Golden era hits from 2010–2019", EMOJI["sparkle_anim"]),
+    ("2000s nostalgic", "2000s Nostalgia", "Classic 2000s favorites", EMOJI["vinyl"]),
+    ("90s evergreen", "90s Classics", "Evergreen 90s nostalgia", EMOJI["radio"]),
     ("acoustic unplugged", "Acoustic / Unplugged", "Stripped-back live & raw versions", "🪕"),
     ("slowed reverb", "Slowed + Reverb", "Dreamy slowed-down edits", "🌌"),
-    ("nightcore sped up", "Sped Up / Nightcore", "Fast upbeat edits", "⚡"),
+    ("nightcore sped up", "Sped Up / Nightcore", "Fast upbeat edits", EMOJI["bolt"]),
 ]
 
 _LANG_LABELS = {k: f"{em} {lbl}" for k, lbl, _, em in LANGUAGES}
@@ -93,10 +93,32 @@ def _load_presets() -> dict:
     return data if isinstance(data, dict) else {}
 
 
+def _normalize_languages(raw) -> list[str]:
+    if isinstance(raw, str):
+        items = [raw]
+    elif isinstance(raw, (list, tuple, set)):
+        items = list(raw)
+    else:
+        items = []
+    valid = [str(x).strip().lower() for x in items if str(x).strip().lower() in _LANG_LABELS]
+    # Deduplicate preserving order
+    seen, clean = set(), []
+    for lang in valid:
+        if lang not in seen:
+            seen.add(lang)
+            clean.append(lang)
+    # Picking specific languages alongside "any" keeps only the specific ones.
+    specific = [l for l in clean if l != "any"]
+    if specific:
+        return specific[:4]
+    return ["any"]
+
+
 def _save_user_preset(user_id: int, state: dict):
     presets = _load_presets()
+    langs = _normalize_languages(state.get("languages", state.get("language", ["any"])))
     presets[str(user_id)] = {
-        "language": state.get("language", "any"),
+        "languages": langs,
         "genre": state.get("genre", "any"),
         "style": state.get("style", "any"),
         "artists": str(state.get("artists") or "")[:200],
@@ -111,8 +133,11 @@ def _save_user_preset(user_id: int, state: dict):
 def _default_state(user_id: int) -> dict:
     saved = _load_presets().get(str(user_id))
     if isinstance(saved, dict):
+        raw_langs = saved.get("languages")
+        if raw_langs is None:
+            raw_langs = saved.get("language", "any")
         return {
-            "language": saved.get("language", "any") if saved.get("language") in _LANG_LABELS else "any",
+            "languages": _normalize_languages(raw_langs),
             "genre": saved.get("genre", "any") if saved.get("genre") in _GENRE_LABELS else "any",
             "style": saved.get("style", "any") if saved.get("style") in _STYLE_LABELS else "any",
             "artists": str(saved.get("artists") or "")[:200],
@@ -122,7 +147,7 @@ def _default_state(user_id: int) -> dict:
             "fx": saved.get("fx") if saved.get("fx") in FX_CYCLE else None,
         }
     return {
-        "language": "any",
+        "languages": ["any"],
         "genre": "any",
         "style": "any",
         "artists": "",
@@ -148,7 +173,8 @@ def _parse_artists(raw: str) -> list[str]:
 
 
 def _build_queries(state: dict) -> list[str]:
-    lang = "" if state.get("language", "any") == "any" else state["language"]
+    langs = _normalize_languages(state.get("languages", state.get("language", ["any"])))
+    specific_langs = [l for l in langs if l != "any"]
     genre = "" if state.get("genre", "any") == "any" else state["genre"]
     style = "" if state.get("style", "any") == "any" else state["style"]
     artists = _parse_artists(state.get("artists", ""))
@@ -160,7 +186,16 @@ def _build_queries(state: dict) -> list[str]:
             queries.append(q.strip())
         return queries
 
-    base = " ".join(p for p in (lang, genre, style) if p).strip()
+    if specific_langs:
+        queries = []
+        for lang in specific_langs:
+            base = " ".join(p for p in (lang, genre, style) if p).strip()
+            queries.append(f"{base} songs")
+            if len(specific_langs) == 1 and not style:
+                queries.append(f"best {base} hits")
+        return queries
+
+    base = " ".join(p for p in (genre, style) if p).strip()
     if not base:
         return ["top trending songs hits", "popular chill pop hits"]
     queries = [f"{base} songs"]
@@ -198,7 +233,7 @@ async def _curate_tracks(state: dict) -> list:
         random.shuffle(filtered)
         clean_buckets.append(filtered)
 
-    # Interleave evenly across artist/query buckets and deduplicate.
+    # Interleave evenly across artist/language/query buckets and deduplicate.
     picked, seen = [], set()
     while len(picked) < target and any(clean_buckets):
         for bucket in clean_buckets:
@@ -218,15 +253,17 @@ async def _curate_tracks(state: dict) -> list:
 def _session_summary(state: dict) -> str:
     artists = _parse_artists(state.get("artists", ""))
     artist_text = ", ".join(f"**{a}**" for a in artists) if artists else "*Any artist*"
-    lang_text = _LANG_LABELS.get(state.get("language", "any"), "🌐 Any Language")
-    genre_text = _GENRE_LABELS.get(state.get("genre", "any"), "🎵 Any Vibe")
-    style_text = _STYLE_LABELS.get(state.get("style", "any"), "🎧 Any Era / Version")
+    langs = _normalize_languages(state.get("languages", state.get("language", ["any"])))
+    lang_text = ", ".join(_LANG_LABELS.get(l, l.title()) for l in langs)
+    genre_text = _GENRE_LABELS.get(state.get("genre", "any"), f"{EMOJI['note']} Any Vibe")
+    style_text = _STYLE_LABELS.get(state.get("style", "any"), f"{EMOJI['musicplayer']} Any Era / Version")
     fx_text = state["fx"].title() if state.get("fx") else "Off"
     mode_text = "Replace queue" if state.get("replace", True) else "Append to queue"
     auto_text = "On" if state.get("autoplay", True) else "Off"
     return (
-        f"Language: **{lang_text}**   •   Vibe: **{genre_text}**\n\n"
-        f"Era / Style: **{style_text}**   •   Artist: {artist_text}\n\n"
+        f"Languages: **{lang_text}**\n\n"
+        f"Vibe: **{genre_text}**   •   Era / Style: **{style_text}**\n\n"
+        f"Artist: {artist_text}\n\n"
         f"-# Mix: `{state.get('size', 10)} songs`  •  Mode: `{mode_text}`  •  Autoplay: `{auto_text}`  •  FX: `{fx_text}`"
     )
 
@@ -377,23 +414,26 @@ class SessionView(discord.ui.LayoutView):
         container.add_item(discord.ui.TextDisplay(_session_summary(self.state)))
         container.add_item(_make_separator(visible=True, large=False))
 
-        # Row 0: Language dropdown
+        # Row 0: Multi-choice Language dropdown (pick up to 4 languages!)
+        selected_langs = set(_normalize_languages(self.state.get("languages", self.state.get("language", ["any"]))))
         lang_sel = discord.ui.Select(
-            placeholder="Pick a language...",
+            placeholder="Pick 1–4 language(s)...",
+            min_values=1,
+            max_values=min(4, len(LANGUAGES)),
             options=[
                 discord.SelectOption(
                     label=lbl,
                     value=val,
                     description=desc,
                     emoji=em,
-                    default=(self.state.get("language", "any") == val),
+                    default=(val in selected_langs),
                 )
                 for val, lbl, desc, em in LANGUAGES
             ],
         )
 
         async def _on_lang(inter: discord.Interaction):
-            self.state["language"] = lang_sel.values[0]
+            self.state["languages"] = _normalize_languages(lang_sel.values)
             self.rebuild()
             await inter.response.edit_message(view=self)
 
@@ -519,8 +559,9 @@ class SessionView(discord.ui.LayoutView):
             await _launch_session(inter, dict(self.state), self)
 
         async def _surprise(inter):
+            lang_pool = [k for k, *_ in LANGUAGES if k != "any"]
             pick = {
-                "language": random.choice([k for k, *_ in LANGUAGES if k != "any"]),
+                "languages": random.sample(lang_pool, k=random.choice((1, 2))),
                 "genre": random.choice([k for k, *_ in GENRES if k != "any"]),
                 "style": random.choice([k for k, *_ in STYLES]),
                 "artists": "",
@@ -541,7 +582,7 @@ class SessionView(discord.ui.LayoutView):
 
         async def _reset(inter):
             self.state = {
-                "language": "any",
+                "languages": ["any"],
                 "genre": "any",
                 "style": "any",
                 "artists": "",

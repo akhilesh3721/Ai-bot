@@ -79,12 +79,12 @@ async def setprefix(ctx, prefix: str):
         except Exception as e:
             if previous is not missing:
                 prefixes[ctx.guild.id] = previous
-            await ctx.send(f"❌ Couldn't save that prefix: {e}")
+            await ctx.send(f"{EMOJI['cross']} Couldn't save that prefix: {e}")
             return
-        await ctx.send(f"✅ Prefix reset to `{DEFAULT_PREFIX}`.")
+        await ctx.send(f"{EMOJI['check']} Prefix reset to `{DEFAULT_PREFIX}`.")
         return
     if not prefix or len(prefix) > 5 or any(char.isspace() for char in prefix):
-        await ctx.send("❌ Prefix must be 1-5 characters with no spaces.")
+        await ctx.send(f"{EMOJI['cross']} Prefix must be 1-5 characters with no spaces.")
         return
     prefixes[ctx.guild.id] = prefix
     try:
@@ -94,22 +94,22 @@ async def setprefix(ctx, prefix: str):
             prefixes.pop(ctx.guild.id, None)
         else:
             prefixes[ctx.guild.id] = previous
-        await ctx.send(f"❌ Couldn't save that prefix: {e}")
+        await ctx.send(f"{EMOJI['cross']} Couldn't save that prefix: {e}")
         return
-    await ctx.send(f"✅ Prefix changed to `{prefix}`. Slash commands are still available.")
+    await ctx.send(f"{EMOJI['check']} Prefix changed to `{prefix}`. Slash commands are still available.")
 
 
 @bot.command()
 async def clearmemory(ctx):
     await asyncio.to_thread(clear_memory, ctx.author.id)
-    await ctx.send("🧠 Memory cleared.")
+    await ctx.send(f"{EMOJI['brain']} Memory cleared.")
 
 
 @bot.command()
 async def forget(ctx):
     """Clears the nickname + explicitly-remembered facts (,remember / 'call me X')."""
     await asyncio.to_thread(forget_profile, ctx.author.id)
-    await ctx.send("🗑️ Forgot your nickname and anything you asked me to remember about you.")
+    await ctx.send(f"{EMOJI['trash']} Forgot your nickname and anything you asked me to remember about you.")
 
 
 @bot.command()
@@ -150,7 +150,7 @@ async def setchannel(ctx):
     if ctx.author.id != OWNER_ID:
         return
     if ctx.guild is None:
-        await ctx.send("❌ This command must be used in a server.")
+        await ctx.send(f"{EMOJI['cross']} This command must be used in a server.")
         return
     previous = allowed_channels.get(ctx.guild.id)
     had_previous = ctx.guild.id in allowed_channels
@@ -162,9 +162,9 @@ async def setchannel(ctx):
             allowed_channels[ctx.guild.id] = previous
         else:
             allowed_channels.pop(ctx.guild.id, None)
-        await ctx.send(f"❌ Couldn't save that channel: {e}")
+        await ctx.send(f"{EMOJI['cross']} Couldn't save that channel: {e}")
         return
-    await ctx.send(f"✅ AI channel set to <#{ctx.channel.id}> for this server.")
+    await ctx.send(f"{EMOJI['check']} AI channel set to <#{ctx.channel.id}> for this server.")
 
 
 @bot.command(with_app_command=False)
@@ -172,7 +172,7 @@ async def removechannel(ctx):
     if ctx.author.id != OWNER_ID:
         return
     if ctx.guild is None:
-        await ctx.send("❌ This command must be used in a server.")
+        await ctx.send(f"{EMOJI['cross']} This command must be used in a server.")
         return
     missing = object()
     previous = allowed_channels.pop(ctx.guild.id, missing)
@@ -181,9 +181,9 @@ async def removechannel(ctx):
     except Exception as e:
         if previous is not missing:
             allowed_channels[ctx.guild.id] = previous
-        await ctx.send(f"❌ Couldn't save that change: {e}")
+        await ctx.send(f"{EMOJI['cross']} Couldn't save that change: {e}")
         return
-    await ctx.send("✅ Channel restriction removed for this server.")
+    await ctx.send(f"{EMOJI['check']} Channel restriction removed for this server.")
 
 
 @bot.command(with_app_command=False)
@@ -191,7 +191,7 @@ async def block(ctx, user: discord.User):
     if ctx.author.id != OWNER_ID:
         return
     if user.id == OWNER_ID:
-        await ctx.send("❌ Can't block the owner.")
+        await ctx.send(f"{EMOJI['cross']} Can't block the owner.")
         return
     already = user.id in blocked_users
     blocked_users.add(user.id)
@@ -200,7 +200,7 @@ async def block(ctx, user: discord.User):
     except Exception as e:
         if not already:
             blocked_users.discard(user.id)
-        await ctx.send(f"❌ Couldn't save the blocklist: {e}")
+        await ctx.send(f"{EMOJI['cross']} Couldn't save the blocklist: {e}")
         return
     await ctx.send(f"{EMOJI['disabled']} Blocked user `{user}` (`{user.id}`).")
 
@@ -208,7 +208,7 @@ async def block(ctx, user: discord.User):
 @block.error
 async def block_error(ctx, error):
     if isinstance(error, (commands.BadArgument, commands.MissingRequiredArgument)):
-        await ctx.send("❌ Usage: `,block @user` or `,block <user_id>`")
+        await ctx.send(f"{EMOJI['cross']} Usage: `,block @user` or `,block <user_id>`")
     else:
         await command_usage_error(ctx, error)
 
@@ -224,15 +224,15 @@ async def unblock(ctx, user: discord.User):
     except Exception as e:
         if was_blocked:
             blocked_users.add(user.id)
-        await ctx.send(f"❌ Couldn't save the blocklist: {e}")
+        await ctx.send(f"{EMOJI['cross']} Couldn't save the blocklist: {e}")
         return
-    await ctx.send(f"✅ Unblocked user `{user}` (`{user.id}`).")
+    await ctx.send(f"{EMOJI['check']} Unblocked user `{user}` (`{user.id}`).")
 
 
 @unblock.error
 async def unblock_error(ctx, error):
     if isinstance(error, (commands.BadArgument, commands.MissingRequiredArgument)):
-        await ctx.send("❌ Usage: `,unblock @user` or `,unblock <user_id>`")
+        await ctx.send(f"{EMOJI['cross']} Usage: `,unblock @user` or `,unblock <user_id>`")
     else:
         await command_usage_error(ctx, error)
 
@@ -255,7 +255,7 @@ async def blocklist(ctx):
 async def remember(ctx, *, text):
     text = text.strip()
     if not text:
-        await ctx.send("❌ Tell me what to remember: `,remember <text>`")
+        await ctx.send(f"{EMOJI['cross']} Tell me what to remember: `,remember <text>`")
         return
     action = parse_remember_command(text) or {"type": "fact", "value": text}
     if action["type"] == "nickname":
@@ -309,7 +309,7 @@ class ImageResultView(LuffyPanel):
 async def image(ctx, *, prompt):
     prompt = prompt.strip()
     if not prompt:
-        await ctx.send("❌ Give me a prompt to generate an image: `,image <prompt>`")
+        await ctx.send(f"{EMOJI['cross']} Give me a prompt to generate an image: `,image <prompt>`")
         return
     try:
         loading = discord.Embed(title=f"{EMOJI['loading']} Rendering...", description=f"> {prompt[:500]}", color=ACCENT_INFO)
@@ -320,7 +320,7 @@ async def image(ctx, *, prompt):
         view.message = msg
         await msg.edit(embed=_build_image_embed(prompt, seed, ctx.author.display_name), view=view)
     except Exception as e:
-        await ctx.send(f"❌ Image generation failed: {e}")
+        await ctx.send(f"{EMOJI['cross']} Image generation failed: {e}")
 
 
 # --- OWNER: STATS ---
@@ -356,7 +356,7 @@ async def stats(ctx):
 async def leaveall(ctx, confirm: str = None):
     """Owner-only: leave every server the bot is in (except this one). Requires confirmation."""
     if ctx.author.id != OWNER_ID:
-        await ctx.send(f"❌ Owner-only command. (Your ID: `{ctx.author.id}`, expected: `{OWNER_ID}`)")
+        await ctx.send(f"{EMOJI['cross']} Owner-only command. (Your ID: `{ctx.author.id}`, expected: `{OWNER_ID}`)")
         return
 
     print(f"leaveall triggered by {ctx.author.id} in guild {ctx.guild.id if ctx.guild else 'none'}")
@@ -374,7 +374,7 @@ async def leaveall(ctx, confirm: str = None):
             names = names[:1500].rstrip() + "\n…"
         stay = f"I'll stay in **{ctx.guild.name}**." if ctx.guild else "This will leave every server I'm in."
         await ctx.send(
-            f"⚠️ This will make me **leave {len(targets)} server(s)**:\n{names}\n\n"
+            f"{EMOJI['warn_anim']} This will make me **leave {len(targets)} server(s)**:\n{names}\n\n"
             f"{stay} This just leaves - re-invite me anytime later, nothing is deleted.\n"
             f"Run `,leaveall confirm` to proceed."
         )
@@ -390,9 +390,9 @@ async def leaveall(ctx, confirm: str = None):
             failed += 1
             print(f"Failed to leave {g.name} ({g.id}): {e}")
 
-    msg = f"✅ Left {left} server(s)."
+    msg = f"{EMOJI['check']} Left {left} server(s)."
     if failed:
-        msg += f" ⚠️ Failed to leave {failed} (check logs)."
+        msg += f" {EMOJI['warn_anim']} Failed to leave {failed} (check logs)."
     await ctx.send(msg)
 
 

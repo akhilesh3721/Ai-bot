@@ -88,6 +88,15 @@ CONFIG_KEY_MAP = {
     "ttt_o_win_anim": "ml_ttt_o_win_anim",
     "ttt_trophy_anim": "ml_ttt_trophy_anim",
     "ttt_flag": "ml_ttt_flag",
+    # Extended UI & session icons
+    "plus": "ml_plus",
+    "broom": "ml_broom",
+    "brain": "ml_brain",
+    "bolt": "ml_bolt",
+    "party_anim": "ml_party_anim",
+    "globe": "ml_globe",
+    "mic": "ml_mic",
+    "radio": "ml_radio",
 }
 
 

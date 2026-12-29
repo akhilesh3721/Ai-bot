@@ -4,6 +4,7 @@ from discord.ext import commands
 
 from .core import bot
 from .storage import get_guild_prefix
+from .config import EMOJI
 
 
 USAGE = {
@@ -66,22 +67,22 @@ def _command_usage(ctx):
 async def command_usage_error(ctx, error):
     usage = _command_usage(ctx)
     if isinstance(error, commands.MissingRequiredArgument):
-        await ctx.send(f"❌ Missing argument. Usage: `{usage}`")
+        await ctx.send(f"{EMOJI['cross']} Missing argument. Usage: `{usage}`")
     elif isinstance(error, (commands.MemberNotFound, commands.UserNotFound)):
-        await ctx.send(f"❌ Couldn't find that member. Usage: `{usage}`")
+        await ctx.send(f"{EMOJI['cross']} Couldn't find that member. Usage: `{usage}`")
     elif isinstance(error, (commands.BadArgument, commands.RoleNotFound, commands.ChannelNotFound)):
-        await ctx.send(f"❌ Invalid argument. Usage: `{usage}`")
+        await ctx.send(f"{EMOJI['cross']} Invalid argument. Usage: `{usage}`")
     elif isinstance(error, commands.MissingPermissions):
-        await ctx.send(f"❌ You need the required permissions to use `{ctx.command.qualified_name}`.")
+        await ctx.send(f"{EMOJI['cross']} You need the required permissions to use `{ctx.command.qualified_name}`.")
     elif isinstance(error, commands.BotMissingPermissions):
-        await ctx.send(f"❌ I'm missing permissions needed for `{ctx.command.qualified_name}`.")
+        await ctx.send(f"{EMOJI['cross']} I'm missing permissions needed for `{ctx.command.qualified_name}`.")
     elif isinstance(error, commands.CheckFailure):
-        await ctx.send(f"❌ You can't use `{ctx.command.qualified_name}` here.")
+        await ctx.send(f"{EMOJI['cross']} You can't use `{ctx.command.qualified_name}` here.")
     elif isinstance(error, commands.CommandOnCooldown):
-        await ctx.send(f"⏳ Slow down - try again in {error.retry_after:.1f}s.")
+        await ctx.send(f"{EMOJI['loading']} Slow down - try again in {error.retry_after:.1f}s.")
     else:
         print(f"Command error in {ctx.command.qualified_name}: {error}")
-        await ctx.send("❌ Something went wrong running that. Check logs.")
+        await ctx.send(f"{EMOJI['cross']} Something went wrong running that. Check logs.")
 
 
 def install_usage_errors():

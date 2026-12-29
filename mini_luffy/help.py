@@ -46,7 +46,7 @@ HELP_CATEGORIES = {
         "description": "Now Playing renders a **Studio Glass Vinyl** card tinted to the album cover with a unique waveform progress bar and one-tap controls (including Effects, Speed, Pitch, Fairplay & Queue tools right inside the Studio panel).",
         "color": ACCENT_MUSIC,
         "groups": [
-            ("▶️ Playback", [
+            (f"{EMOJI['playbuttton']} Playback", [
                 ("play <song/URL> (,p)", "Play or queue a song, URL, or playlist"),
                 ("playnext <song/URL> (,pnext)", "Queue a song to play right after this one"),
                 ("search <query> (,s)", "Pick song(s) from a numbered preview + dropdown"),
@@ -55,7 +55,7 @@ HELP_CATEGORIES = {
                 ("stop", "Stop playback and clear the queue"),
                 ("seek <sec|mm:ss>", "Jump to a timestamp"),
             ]),
-            ("🎚️ Queue & Live Card", [
+            (f"{EMOJI['settings']} Queue & Live Card", [
                 ("queue [page] (,q)", "Interactive queue dashboard with ETAs"),
                 ("nowplaying (,np)", "Show the Studio Glass Now Playing card"),
                 ("lyrics [artist - song] (,ly)", "Live-synced lyrics + Manglish/Tanglish/Hinglish toggle"),
@@ -63,7 +63,7 @@ HELP_CATEGORIES = {
                 ("shuffle", "Shuffle the upcoming queue"),
                 ("volume [0-100]", "Visual volume bar or set level"),
             ]),
-            ("🔌 Session & Radio", [
+            (f"{EMOJI['radio']} Session & Radio", [
                 ("session [artist] (,vibe, ,mix)", "Interactive curator: artist, language, genre, era, FX & QoL"),
                 ("ambience [preset]", "Interactive soundscape picker (rain, fire, cafe, study...)"),
                 ("247", "Toggle 24/7 mode (stay in voice; autoplay pauses after 10m alone)"),
@@ -96,7 +96,7 @@ HELP_CATEGORIES = {
         "description": "Needs the relevant Discord permission (Timeout Members, Manage Messages, Kick/Ban Members, Manage Channels, or Manage Server).",
         "color": ACCENT_DANGER,
         "groups": [
-            ("⚠️ Discipline", [
+            (f"{EMOJI['warn_anim']} Discipline", [
                 ("timeout @user <10m|2h|1d> [reason] (,mute)", "Timeout a member"),
                 ("unmute @user [reason]", "Remove a timeout"),
                 ("warn @user [reason]", "Warn a member"),
@@ -106,7 +106,7 @@ HELP_CATEGORIES = {
                 ("unban <user id> [reason]", "Unban a user"),
                 ("softban @user [reason]", "Kick + clear recent messages, then unban"),
             ]),
-            ("🔍 Records & Panel", [
+            (f"{EMOJI['search']} Records & Panel", [
                 ("modpanel @user", "Interactive moderation dashboard with risk badge"),
                 ("warns [@user]", "Paged warning history with toggle"),
                 ("cases [@user]", "Paged history of every mod action, newest first"),
@@ -117,7 +117,7 @@ HELP_CATEGORIES = {
                 ("deletecase <id>", "Manage Server — delete a case entry"),
                 ("modlog #channel", "Manage Server — auto-post cases there"),
             ]),
-            ("🛠️ Channel Tools", [
+            (f"{EMOJI['settings']} Channel Tools", [
                 ("purge <1-100> (,clear)", "Bulk-delete messages"),
                 ("lock / unlock [#channel]", "Lock or unlock a channel"),
                 ("slowmode <seconds>", "Set channel slowmode (0 to disable)"),
@@ -336,7 +336,7 @@ class HelpSelect(discord.ui.Select):
     async def callback(self, interaction: discord.Interaction):
         chosen = self.values[0]
         if chosen == "owner" and interaction.user.id != OWNER_ID:
-            await interaction.response.send_message("❌ This category is restricted to the bot owner.", ephemeral=True)
+            await interaction.response.send_message(f"{EMOJI['cross']} This category is restricted to the bot owner.", ephemeral=True)
             return
         embed = build_help_category_embed(chosen, self.prefix)
         await interaction.response.send_message(embed=embed, ephemeral=True)
@@ -373,7 +373,7 @@ async def help(ctx, *, query: str = None):
             key, cmd, desc = found
             await ctx.send(embed=build_command_detail_embed(key, cmd, desc, prefix))
             return
-        await ctx.send(f"❌ No command matching `{str(query)[:100]}`. Run `{prefix}help` to browse everything.")
+        await ctx.send(f"{EMOJI['cross']} No command matching `{str(query)[:100]}`. Run `{prefix}help` to browse everything.")
         return
     view = HelpView(prefix, is_owner=is_owner)
     msg = await ctx.send(embed=build_help_home_embed(prefix, is_owner=is_owner), view=view)

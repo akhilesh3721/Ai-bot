@@ -48,14 +48,14 @@ async def skip(ctx):
         return
     player: LuffyPlayer = ctx.voice_client
     if player is None or not player.playing:
-        await ctx.send("❌ Nothing is playing.")
+        await ctx.send(f"{EMOJI['cross']} Nothing is playing.")
         return
     try:
         await player.skip()
     except Exception as e:
-        await ctx.send(f"❌ Couldn't skip: {e}")
+        await ctx.send(f"{EMOJI['cross']} Couldn't skip: {e}")
         return
-    await ctx.send("⏭️ Skipped.")
+    await ctx.send(f"{EMOJI['arrowright']} Skipped.")
 
 
 @bot.command()
@@ -65,12 +65,12 @@ async def pause(ctx):
         return
     player: LuffyPlayer = ctx.voice_client
     if player is None or not player.playing or player.paused:
-        await ctx.send("❌ Nothing is playing.")
+        await ctx.send(f"{EMOJI['cross']} Nothing is playing.")
         return
     try:
         await player.pause(True)
     except Exception as e:
-        await ctx.send(f"❌ Couldn't pause: {e}")
+        await ctx.send(f"{EMOJI['cross']} Couldn't pause: {e}")
         return
     cancel_now_playing_updates(ctx.guild.id)
     await ctx.send(f"{EMOJI['pause']} Paused.")
@@ -85,12 +85,12 @@ async def resume(ctx):
         return
     player: LuffyPlayer = ctx.voice_client
     if player is None or not player.paused:
-        await ctx.send("❌ Nothing is paused.")
+        await ctx.send(f"{EMOJI['cross']} Nothing is paused.")
         return
     try:
         await player.pause(False)
     except Exception as e:
-        await ctx.send(f"❌ Couldn't resume: {e}")
+        await ctx.send(f"{EMOJI['cross']} Couldn't resume: {e}")
         return
     if player.current:
         schedule_now_playing_updates(player)
@@ -105,7 +105,7 @@ async def leave(ctx):
         return
     player: LuffyPlayer = ctx.voice_client
     if player is None:
-        await ctx.send("❌ I'm not in a voice channel.")
+        await ctx.send(f"{EMOJI['cross']} I'm not in a voice channel.")
         return
     async with player.queue_lock:
         saved_items = list(player.queue)
@@ -123,7 +123,7 @@ async def leave(ctx):
             player.queue.mode = saved_mode
         persistent_247[ctx.guild.id] = previous_247
         await update_voice_status(player, VOICE_STATUS_IDLE)
-        await ctx.send(f"❌ Couldn't disconnect: {e}")
+        await ctx.send(f"{EMOJI['cross']} Couldn't disconnect: {e}")
         return
     cancel_idle_disconnect(ctx.guild.id)
     cancel_empty_vc_timer(ctx.guild.id)
@@ -139,7 +139,7 @@ async def leave(ctx):
 async def nowplaying(ctx):
     player: LuffyPlayer = ctx.voice_client
     if player is None or not player.current:
-        await ctx.send("❌ Nothing is playing.")
+        await ctx.send(f"{EMOJI['cross']} Nothing is playing.")
         return
     player.home = ctx.channel
     await send_now_playing(player, player.current)
@@ -152,7 +152,7 @@ async def loop(ctx):
         return
     player: LuffyPlayer = ctx.voice_client
     if player is None:
-        await ctx.send("❌ Not connected to voice.")
+        await ctx.send(f"{EMOJI['cross']} Not connected to voice.")
         return
     if player.queue.mode == wavelink.QueueMode.normal:
         player.queue.mode = wavelink.QueueMode.loop
@@ -163,7 +163,7 @@ async def loop(ctx):
     else:
         player.queue.mode = wavelink.QueueMode.normal
         state = "OFF"
-    await ctx.send(f"🔁 Loop mode set to **{state}**.")
+    await ctx.send(f"{EMOJI['loop']} Loop mode set to **{state}**.")
     if player.current:
         await refresh_now_playing(player)
 
@@ -175,14 +175,14 @@ async def shuffle(ctx):
         return
     player: LuffyPlayer = ctx.voice_client
     if player is None:
-        await ctx.send("❌ Not connected to voice.")
+        await ctx.send(f"{EMOJI['cross']} Not connected to voice.")
         return
     async with player.queue_lock:
         if len(player.queue) < 2:
-            await ctx.send("❌ Not enough songs queued to shuffle.")
+            await ctx.send(f"{EMOJI['cross']} Not enough songs queued to shuffle.")
             return
         player.queue.shuffle()
-    await ctx.send("🔀 Queue shuffled.")
+    await ctx.send(f"{EMOJI['shuffle']} Queue shuffled.")
     if player.current:
         await refresh_now_playing(player)
 
@@ -192,17 +192,17 @@ async def shuffle(ctx):
 async def queue_cmd(ctx, page: int = 1):
     player: LuffyPlayer = ctx.voice_client
     if player is None or (not getattr(player, "current", None) and player.queue.is_empty):
-        await ctx.send("❌ Queue is empty.")
+        await ctx.send(f"{EMOJI['cross']} Queue is empty.")
         return
     if page < 1:
-        await ctx.send("❌ Queue page must be 1 or higher.")
+        await ctx.send(f"{EMOJI['cross']} Queue page must be 1 or higher.")
         return
 
     from .views import QUEUE_PAGE_SIZE, QueueView
     upcoming = list(player.queue)
     total_pages = max(1, (len(upcoming) + QUEUE_PAGE_SIZE - 1) // QUEUE_PAGE_SIZE)
     if page > total_pages:
-        await ctx.send(f"❌ There are only {total_pages} queue page(s).")
+        await ctx.send(f"{EMOJI['cross']} There are only {total_pages} queue page(s).")
         return
     view = QueueView(player, page=page)
     await ctx.send(view=view)
@@ -220,15 +220,15 @@ async def volume(ctx, level: int = None):
     if not await dj_check(ctx):
         return
     if not 0 <= level <= 100:
-        await ctx.send("❌ Volume must be between 0 and 100.")
+        await ctx.send(f"{EMOJI['cross']} Volume must be between 0 and 100.")
         return
     if player is None:
-        await ctx.send("❌ Not connected to voice.")
+        await ctx.send(f"{EMOJI['cross']} Not connected to voice.")
         return
     try:
         await player.set_volume(level)
     except Exception as e:
-        await ctx.send(f"❌ Couldn't set volume: {e}")
+        await ctx.send(f"{EMOJI['cross']} Couldn't set volume: {e}")
         return
     bar = meter_bar(level, 100, width=12, filled="▰", empty="▱")
     await ctx.send(f"{EMOJI['volumeup']} Volume set to `{bar}` **{level}%**")
@@ -243,7 +243,7 @@ async def stop(ctx):
         return
     player: LuffyPlayer = ctx.voice_client
     if player is None:
-        await ctx.send("❌ I'm not in a voice channel.")
+        await ctx.send(f"{EMOJI['cross']} I'm not in a voice channel.")
         return
     async with player.queue_lock:
         saved_items = list(player.queue)
@@ -257,7 +257,7 @@ async def stop(ctx):
             for queued in saved_items:
                 player.queue.put(queued)
             player.queue.mode = saved_mode
-        await ctx.send(f"❌ Couldn't stop playback: {e}")
+        await ctx.send(f"{EMOJI['cross']} Couldn't stop playback: {e}")
         return
     cancel_now_playing_updates(ctx.guild.id)
     cancel_empty_vc_timer(ctx.guild.id)
@@ -272,7 +272,7 @@ async def autoplay(ctx):
         return
     player: LuffyPlayer = ctx.voice_client
     if player is None:
-        await ctx.send("❌ Not connected to voice.")
+        await ctx.send(f"{EMOJI['cross']} Not connected to voice.")
         return
     if player.autoplay == wavelink.AutoPlayMode.enabled:
         player.autoplay = wavelink.AutoPlayMode.partial
@@ -286,7 +286,7 @@ async def autoplay(ctx):
             schedule_empty_vc_autoplay_stop(player, reset=True)
         state = "ON"
     save_music_settings()
-    await ctx.send(f"♾️ Autoplay turned **{state}** — uses Lavalink's own recommendations (auto-stops after 10 min alone in VC).")
+    await ctx.send(f"{EMOJI['autoplay']} Autoplay turned **{state}** — uses Lavalink's own recommendations (auto-stops after 10 min alone in VC).")
     if player.current:
         await refresh_now_playing(player)
 

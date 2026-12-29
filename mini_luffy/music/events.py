@@ -22,8 +22,10 @@ from .player import (
     update_voice_status,
 )
 from .views import recent_tracks
-from .cmd_lyrics import stop_live
+from .cmd_lyrics import send_auto_lyrics, stop_live
+from .settings import auto_lyrics_enabled
 from ..songgame import guessing_active
+from ..config import EMOJI
 
 
 @bot.listen()
@@ -73,6 +75,8 @@ async def on_wavelink_track_start(payload: wavelink.TrackStartEventPayload):
     except Exception as e:
         print(f"[Music] apply_filters failed: {e}")
     await update_voice_status(player, render_voice_status(player, track=track))
+    if auto_lyrics_enabled.get(player.guild.id) and getattr(player, "home", None) is not None:
+        asyncio.create_task(send_auto_lyrics(player, track))
     try:
         recent_tracks[player.guild.id].append({
             "title": title,
@@ -176,7 +180,7 @@ async def on_wavelink_track_exception(payload: wavelink.TrackExceptionEventPaylo
                     except Exception:
                         pass
                     raise
-                await _notify_home(player, f"⚠️ **{title[:80]}** was blocked on YouTube - playing a SoundCloud version instead.")
+                await _notify_home(player, f"{EMOJI['warn_anim']} **{title[:80]}** was blocked on YouTube - playing a SoundCloud version instead.")
                 return
         except Exception as e:
             print(f"[Music] SoundCloud fallback failed: {e!r}")
@@ -189,7 +193,7 @@ async def on_wavelink_track_exception(payload: wavelink.TrackExceptionEventPaylo
                     player.queue.mode = wavelink.QueueMode.normal
                 next_track = player.queue.get()
             await player.play(next_track, paused=False)
-            await _notify_home(player, f"⚠️ **{title[:80]}** failed to play - skipping to **{next_track.title[:80]}**.")
+            await _notify_home(player, f"{EMOJI['warn_anim']} **{title[:80]}** failed to play - skipping to **{next_track.title[:80]}**.")
         except Exception as e:
             if next_track is not None:
                 try:
@@ -198,10 +202,10 @@ async def on_wavelink_track_exception(payload: wavelink.TrackExceptionEventPaylo
                 except Exception:
                     pass
             print(f"[Music] Failed to recover after track exception: {e}")
-            await _notify_home(player, "❌ That track failed and I couldn't start the next one.")
+            await _notify_home(player, f"{EMOJI['cross']} That track failed and I couldn't start the next one.")
     else:
         player._last_idle_at = time.monotonic()
-        await _notify_home(player, f"❌ **{title[:80]}** failed to play and the queue is empty.")
+        await _notify_home(player, f"{EMOJI['cross']} **{title[:80]}** failed to play and the queue is empty.")
         try:
             await update_voice_status(player, render_voice_status(player, idle=True))
         except Exception:
@@ -224,7 +228,7 @@ async def on_wavelink_track_stuck(payload: wavelink.TrackStuckEventPayload):
     print(f"[Music] Track stuck: {title} (threshold {threshold}ms, node={snap['id']}{cpu_bit})")
     await _notify_home(
         player,
-        f"⚠️ **{title[:80]}** got stuck on `{snap['id']}` — skipping...",
+        f"{EMOJI['warn_anim']} **{title[:80]}** got stuck on `{snap['id']}` — skipping...",
     )
     try:
         await player.skip()

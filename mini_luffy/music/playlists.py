@@ -88,9 +88,9 @@ def _clean_name(name):
 
 def _name_error(name):
     if not isinstance(name, str) or not name.strip():
-        return "❌ Playlist names can't be empty."
+        return f"{EMOJI['cross']} Playlist names can't be empty."
     if len(name.strip()) > MAX_PLAYLIST_NAME_LENGTH:
-        return f"❌ Playlist names can be at most {MAX_PLAYLIST_NAME_LENGTH} characters."
+        return f"{EMOJI['cross']} Playlist names can be at most {MAX_PLAYLIST_NAME_LENGTH} characters."
     return None
 
 
@@ -265,7 +265,7 @@ async def _queue_playlist_tracks(ctx_or_inter, name, tracks, *, reply_ephemeral=
     loaded = [track for track in results if track is not None and not isinstance(track, BaseException)]
 
     if not loaded:
-        await send_msg("❌ Couldn't load any songs from that playlist (links may have expired).")
+        await send_msg(f"{EMOJI['cross']} Couldn't load any songs from that playlist (links may have expired).")
         return
 
     added = 0
@@ -300,7 +300,7 @@ async def _queue_playlist_tracks(ctx_or_inter, name, tracks, *, reply_ephemeral=
             except Exception:
                 pass
         print(f"[Music] playlist_play() failed: {e!r}")
-        await send_msg(f"❌ Something went wrong queueing that playlist: {e}")
+        await send_msg(f"{EMOJI['cross']} Something went wrong queueing that playlist: {e}")
         return
 
     embed = discord.Embed(
@@ -320,7 +320,7 @@ async def playlist_group(ctx, *, name: str = None):
     user_playlists = get_user_playlists(ctx.author.id)
     if name is None:
         if not user_playlists:
-            await ctx.send("❌ You don't have any playlists yet. Use `,playlist create <name>`.")
+            await ctx.send(f"{EMOJI['cross']} You don't have any playlists yet. Use `,playlist create <name>`.")
             return
         view = PlaylistBrowserView(ctx.author, user_playlists)
         await ctx.send(view=view)
@@ -328,7 +328,7 @@ async def playlist_group(ctx, *, name: str = None):
     name = name.strip()
     tracks = user_playlists.get(name)
     if tracks is None:
-        await ctx.send(f"❌ You don't have a playlist named **{name[:MAX_PLAYLIST_NAME_LENGTH]}**.")
+        await ctx.send(f"{EMOJI['cross']} You don't have a playlist named **{name[:MAX_PLAYLIST_NAME_LENGTH]}**.")
         return
     pager = PlaylistPager(ctx.author.id, name, tracks, page=1)
     await ctx.send(view=pager)
@@ -343,14 +343,14 @@ async def playlist_create(ctx, *, name: str):
     name = name.strip()
     user_playlists = _mutable_user_playlists(ctx.author.id)
     if name in user_playlists:
-        await ctx.send(f"❌ You already have a playlist named **{name}**.")
+        await ctx.send(f"{EMOJI['cross']} You already have a playlist named **{name}**.")
         return
     if len(user_playlists) >= MAX_PLAYLISTS:
-        await ctx.send(f"❌ You can only have {MAX_PLAYLISTS} playlists. Delete one first.")
+        await ctx.send(f"{EMOJI['cross']} You can only have {MAX_PLAYLISTS} playlists. Delete one first.")
         return
     user_playlists[name] = []
     save_playlists()
-    await ctx.send(f"✅ Created playlist **{name}**.")
+    await ctx.send(f"{EMOJI['check']} Created playlist **{name}**.")
 
 
 @playlist_group.command(name="delete")
@@ -358,12 +358,12 @@ async def playlist_delete(ctx, *, name: str):
     name = (name or "").strip()
     user_playlists = get_user_playlists(ctx.author.id)
     if name not in user_playlists:
-        await ctx.send(f"❌ You don't have a playlist named **{name[:MAX_PLAYLIST_NAME_LENGTH]}**.")
+        await ctx.send(f"{EMOJI['cross']} You don't have a playlist named **{name[:MAX_PLAYLIST_NAME_LENGTH]}**.")
         return
     user_playlists = _mutable_user_playlists(ctx.author.id)
     user_playlists.pop(name, None)
     save_playlists()
-    await ctx.send(f"🗑️ Deleted playlist **{name}**.")
+    await ctx.send(f"{EMOJI['trash']} Deleted playlist **{name}**.")
 
 
 @playlist_group.command(name="rename")
@@ -376,42 +376,42 @@ async def playlist_rename(ctx, old_name: str, *, new_name: str):
     new_name = new_name.strip()
     user_playlists = get_user_playlists(ctx.author.id)
     if old_name not in user_playlists:
-        await ctx.send(f"❌ You don't have a playlist named **{old_name[:MAX_PLAYLIST_NAME_LENGTH]}**.")
+        await ctx.send(f"{EMOJI['cross']} You don't have a playlist named **{old_name[:MAX_PLAYLIST_NAME_LENGTH]}**.")
         return
     if new_name in user_playlists:
-        await ctx.send(f"❌ You already have a playlist named **{new_name}**.")
+        await ctx.send(f"{EMOJI['cross']} You already have a playlist named **{new_name}**.")
         return
     user_playlists = _mutable_user_playlists(ctx.author.id)
     user_playlists[new_name] = user_playlists.pop(old_name)
     save_playlists()
-    await ctx.send(f"✅ Renamed **{old_name}** to **{new_name}**.")
+    await ctx.send(f"{EMOJI['check']} Renamed **{old_name}** to **{new_name}**.")
 
 
 @playlist_group.command(name="add")
 async def playlist_add(ctx, name: str, *, query: str):
     name = (name or "").strip()
     if not query.strip():
-        await ctx.send("❌ Give me a song name or URL to add.")
+        await ctx.send(f"{EMOJI['cross']} Give me a song name or URL to add.")
         return
     user_playlists = get_user_playlists(ctx.author.id)
     if name not in user_playlists:
         await ctx.send(
-            f"❌ You don't have a playlist named **{name[:MAX_PLAYLIST_NAME_LENGTH]}**. "
+            f"{EMOJI['cross']} You don't have a playlist named **{name[:MAX_PLAYLIST_NAME_LENGTH]}**. "
             f"Create it with `,playlist create {name[:MAX_PLAYLIST_NAME_LENGTH]}`."
         )
         return
     if len(user_playlists[name]) >= MAX_TRACKS_PER_PLAYLIST:
-        await ctx.send(f"❌ That playlist is full ({MAX_TRACKS_PER_PLAYLIST} songs max).")
+        await ctx.send(f"{EMOJI['cross']} That playlist is full ({MAX_TRACKS_PER_PLAYLIST} songs max).")
         return
     async with ctx.typing():
         result = await search_track(query)
     if result is None or isinstance(result, wavelink.Playlist):
-        await ctx.send(f"❌ Couldn't find that: {query[:200]}")
+        await ctx.send(f"{EMOJI['cross']} Couldn't find that: {query[:200]}")
         return
     uri = getattr(result, "uri", None)
     title = str(getattr(result, "title", "") or "").strip()
     if not isinstance(uri, str) or not uri.strip() or not title:
-        await ctx.send(f"❌ Couldn't save that result (missing title or URL): {query[:200]}")
+        await ctx.send(f"{EMOJI['cross']} Couldn't save that result (missing title or URL): {query[:200]}")
         return
     try:
         length = max(0, int(getattr(result, "length", 0) or 0))
@@ -420,14 +420,14 @@ async def playlist_add(ctx, name: str, *, query: str):
     user_playlists = _mutable_user_playlists(ctx.author.id)
     tracks = user_playlists.get(name)
     if tracks is None:
-        await ctx.send(f"❌ You don't have a playlist named **{name}** anymore.")
+        await ctx.send(f"{EMOJI['cross']} You don't have a playlist named **{name}** anymore.")
         return
     if len(tracks) >= MAX_TRACKS_PER_PLAYLIST:
-        await ctx.send(f"❌ That playlist is full ({MAX_TRACKS_PER_PLAYLIST} songs max).")
+        await ctx.send(f"{EMOJI['cross']} That playlist is full ({MAX_TRACKS_PER_PLAYLIST} songs max).")
         return
     tracks.append({"title": title[:200], "uri": uri.strip()[:2000], "length": length})
     save_playlists()
-    await ctx.send(f"➕ Added **{title[:200]}** to **{name}**.")
+    await ctx.send(f"{EMOJI['plus']} Added **{title[:200]}** to **{name}**.")
 
 
 @playlist_group.command(name="remove")
@@ -436,15 +436,15 @@ async def playlist_remove(ctx, name: str, position: int):
     user_playlists = get_user_playlists(ctx.author.id)
     tracks = user_playlists.get(name)
     if tracks is None:
-        await ctx.send(f"❌ You don't have a playlist named **{name}**.")
+        await ctx.send(f"{EMOJI['cross']} You don't have a playlist named **{name}**.")
         return
     if not (1 <= position <= len(tracks)):
-        await ctx.send(f"❌ Position must be between 1 and {len(tracks)}.")
+        await ctx.send(f"{EMOJI['cross']} Position must be between 1 and {len(tracks)}.")
         return
     user_playlists = _mutable_user_playlists(ctx.author.id)
     removed = user_playlists[name].pop(position - 1)
     save_playlists()
-    await ctx.send(f"🗑️ Removed **{removed['title']}** from **{name}**.")
+    await ctx.send(f"{EMOJI['trash']} Removed **{removed['title']}** from **{name}**.")
 
 
 @playlist_group.command(name="play")
@@ -454,7 +454,7 @@ async def playlist_play(ctx, *, name: str):
     user_playlists = get_user_playlists(ctx.author.id)
     tracks = list(user_playlists.get(name) or [])
     if not tracks:
-        await ctx.send(f"❌ You don't have a playlist named **{name[:MAX_PLAYLIST_NAME_LENGTH]}**, or it's empty.")
+        await ctx.send(f"{EMOJI['cross']} You don't have a playlist named **{name[:MAX_PLAYLIST_NAME_LENGTH]}**, or it's empty.")
         return
     async with ctx.typing():
         await _queue_playlist_tracks(ctx, name, tracks)

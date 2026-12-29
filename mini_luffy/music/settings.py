@@ -5,6 +5,7 @@ from collections import defaultdict
 from ..config import OWNER_ID
 from ..core import bot
 from ..store import load_int_keys, load_json, save_json
+from ..config import EMOJI
 
 
 # --- MUSIC (Wavelink / Lavalink) ---
@@ -142,7 +143,7 @@ async def dj_check(ctx):
     role_id = dj_roles.get(ctx.guild.id) if getattr(ctx, "guild", None) else None
     role = ctx.guild.get_role(role_id) if role_id and ctx.guild else None
     role_name = role.mention if role else "the DJ role"
-    await ctx.send(f"❌ You need {role_name} (or Manage Server) to control music.")
+    await ctx.send(f"{EMOJI['cross']} You need {role_name} (or Manage Server) to control music.")
     return False
 
 SONGREQUEST_FILE = "songrequest_channels.json"
@@ -211,6 +212,7 @@ autoplay_enabled = defaultdict(bool)  # guild_id -> whether autoplay should be r
 vc_status_playing = defaultdict(lambda: None)  # guild_id -> custom template string or None
 vc_status_idle = defaultdict(lambda: None)     # guild_id -> custom template string or None
 vc_status_enabled = defaultdict(lambda: True)  # guild_id -> whether auto VC status updates are enabled
+auto_lyrics_enabled = defaultdict(bool)        # guild_id -> auto-send live synced lyrics on track start
 
 def save_music_settings():
     state = {}
@@ -218,6 +220,7 @@ def save_music_settings():
         list(guild_effect.keys()) + list(guild_speed.keys()) + list(guild_pitch.keys())
         + list(fairplay_enabled.keys()) + list(persistent_247.keys()) + list(autoplay_enabled.keys())
         + list(vc_status_playing.keys()) + list(vc_status_idle.keys()) + list(vc_status_enabled.keys())
+        + list(auto_lyrics_enabled.keys())
     )
     try:
         all_guild_ids.update(g.id for g in bot.guilds if g.voice_client is not None)
@@ -238,6 +241,7 @@ def save_music_settings():
             "vc_status_playing": vc_status_playing[guild_id],
             "vc_status_idle": vc_status_idle[guild_id],
             "vc_status_enabled": bool(vc_status_enabled[guild_id]),
+            "auto_lyrics": bool(auto_lyrics_enabled[guild_id]),
         }
     _saved_settings.clear()
     _saved_settings.update(state)
@@ -268,3 +272,4 @@ for _gid, _data in list(_saved_settings.items()):
     _vi = _data.get("vc_status_idle")
     vc_status_idle[_gid] = _vi[:400] if isinstance(_vi, str) and _vi.strip() else None
     vc_status_enabled[_gid] = _data.get("vc_status_enabled") is not False
+    auto_lyrics_enabled[_gid] = _data.get("auto_lyrics") is True

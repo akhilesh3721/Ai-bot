@@ -37,6 +37,7 @@ from .reactions import handle_situational_reactions
 from .slash import apply_slash_descriptions
 from .songgame import active_games, handle_song_guess
 from .storage import allowed_channels, blocked_users, channel_history, get_ai_mode, get_guild_prefix
+from .config import EMOJI
 
 
 # --- EVENTS ---
@@ -179,7 +180,7 @@ async def on_message(message):
 
     if is_rate_limited(message.author.id):
         with plain_messages():
-            await message.reply("⏳ Slow down a bit, give me a few seconds.", mention_author=False)
+            await message.reply(f"{EMOJI['loading']} Slow down a bit, give me a few seconds.", mention_author=False)
         return
 
     prompt = clean_prompt(message)
@@ -233,7 +234,7 @@ async def on_message(message):
     if message.attachments and not message.content.strip():
         try:
             with plain_messages():
-                await message.reply("❌ I can only analyze image attachments.", mention_author=False)
+                await message.reply(f"{EMOJI['cross']} I can only analyze image attachments.", mention_author=False)
         except Exception:
             pass
         return
@@ -296,11 +297,11 @@ async def on_message(message):
         error_text = str(e).lower()
         with plain_messages():
             if "429" in error_text or "rate limit" in error_text or "rate_limit" in error_text:
-                await message.channel.send("⏳ API rate limit reached. Try again later.")
+                await message.channel.send(f"{EMOJI['loading']} API rate limit reached. Try again later.")
             elif "timeout" in error_text or "timed out" in error_text:
-                await message.channel.send("⌛ The AI took too long to reply. Please try again.")
+                await message.channel.send(f"{EMOJI['loading']} The AI took too long to reply. Please try again.")
             else:
-                await message.channel.send("❌ Something went wrong while replying. Please try again.")
+                await message.channel.send(f"{EMOJI['cross']} Something went wrong while replying. Please try again.")
 
 # =========================
 # START BOT

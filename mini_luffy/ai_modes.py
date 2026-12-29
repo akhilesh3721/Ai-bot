@@ -45,7 +45,7 @@ async def _set_ai_mode(ctx, mode):
         await ctx.send(locked_text(_ctx_prefix(ctx)))
         return
     if ctx.guild and MODE_ADMIN_ONLY and not has_mod_permission(ctx.author, ["manage_guild"]):
-        await ctx.send("❌ You need **Manage Server** to change the AI mode here.")
+        await ctx.send(f"{EMOJI['cross']} You need **Manage Server** to change the AI mode here.")
         return
     key = mode_key(ctx.guild, ctx.author)
     missing = object()
@@ -61,7 +61,7 @@ async def _set_ai_mode(ctx, mode):
             ai_modes.pop(key, None)
         else:
             ai_modes[key] = previous
-        await ctx.send(f"❌ Couldn't save that AI mode: {e}")
+        await ctx.send(f"{EMOJI['cross']} Couldn't save that AI mode: {e}")
         return
     title, body, color, eyebrow = MODE_META[mode]
     embed = discord.Embed(title=title, description=body.format(p=_ctx_prefix(ctx)), color=color)
@@ -77,7 +77,7 @@ async def mode_cmd(ctx, choice: str = None):
         normalized = choice.strip().lower()
         if normalized not in MODE_META:
             p = _ctx_prefix(ctx)
-            await ctx.send(f"❌ Unknown mode. Use `{p}mode cook`, `{p}mode chill`, or `{p}mode normal`.")
+            await ctx.send(f"{EMOJI['cross']} Unknown mode. Use `{p}mode cook`, `{p}mode chill`, or `{p}mode normal`.")
             return
         await _set_ai_mode(ctx, normalized)
         return

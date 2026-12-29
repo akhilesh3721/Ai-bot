@@ -126,18 +126,18 @@ async def unlockai(ctx, code: str = None):
     except Exception:
         pass
     if not _can_manage(ctx):
-        await ctx.send("❌ You need **Manage Server** to unlock AI here.")
+        await ctx.send(f"{EMOJI['cross']} You need **Manage Server** to unlock AI here.")
         return
     code_hash = _hash(code)
     entry = _data["codes"].get(code_hash)
     if not isinstance(entry, dict):
-        await ctx.send("❌ Invalid or already-used code.")
+        await ctx.send(f"{EMOJI['cross']} Invalid or already-used code.")
         return
     uses_value = entry.get("uses")
     if not isinstance(uses_value, int) or isinstance(uses_value, bool) or uses_value <= 0:
         _data["codes"].pop(code_hash, None)
         _save()
-        await ctx.send("❌ Invalid or already-used code.")
+        await ctx.send(f"{EMOJI['cross']} Invalid or already-used code.")
         return
     entry["uses"] = uses_value - 1
     if entry["uses"] <= 0:
@@ -190,7 +190,7 @@ async def revokecodes(ctx):
     n = len(_data["codes"])
     _data["codes"].clear()
     _save()
-    await ctx.send(f"🗑️ Deleted **{n}** unused code(s).")
+    await ctx.send(f"{EMOJI['trash']} Deleted **{n}** unused code(s).")
 
 @bot.command(name="aistatus")
 async def aistatus(ctx):

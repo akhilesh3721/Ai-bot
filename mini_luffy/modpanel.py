@@ -41,22 +41,22 @@ class ModerationReasonModal(discord.ui.Modal):
         reason = (self.reason.value or "").strip() or "No reason provided."
         guild = interaction.guild
         if guild is None:
-            await fail("❌ This can only be used in a server.")
+            await fail(f"{EMOJI['cross']} This can only be used in a server.")
             return
         target = guild.get_member(self.panel.target_id)
         if target is None:
-            await fail("❌ That member is no longer in this server.")
+            await fail(f"{EMOJI['cross']} That member is no longer in this server.")
             return
 
         if self.action == "Warn":
             if not has_mod_permission(interaction.user, ["manage_messages"]):
-                await fail("❌ You need Manage Messages to warn members.")
+                await fail(f"{EMOJI['cross']} You need Manage Messages to warn members.")
                 return
             if target.id == interaction.user.id:
-                await fail("❌ You can't warn yourself.")
+                await fail(f"{EMOJI['cross']} You can't warn yourself.")
                 return
             if getattr(bot.user, "id", None) == target.id:
-                await fail("❌ Nice try.")
+                await fail(f"{EMOJI['cross']} Nice try.")
                 return
             case = add_case(guild.id, "warn", interaction.user.id, target.id, reason)
             result = build_case_result_embed(case, "Warn", interaction.user, target)
@@ -72,7 +72,7 @@ class ModerationReasonModal(discord.ui.Modal):
 
         if self.action == "Note":
             if not has_mod_permission(interaction.user, ["manage_messages"]):
-                await fail("❌ You need Manage Messages to add notes.")
+                await fail(f"{EMOJI['cross']} You need Manage Messages to add notes.")
                 return
             case = add_case(guild.id, "note", interaction.user.id, target.id, reason)
             result = build_case_result_embed(case, "Note", interaction.user, target)
@@ -87,15 +87,15 @@ class ModerationReasonModal(discord.ui.Modal):
             return
 
         if not has_mod_permission(interaction.user, ["moderate_members"]):
-            await fail("❌ You need Timeout Members to timeout members.")
+            await fail(f"{EMOJI['cross']} You need Timeout Members to timeout members.")
             return
         bot_perms = getattr(getattr(guild, "me", None), "guild_permissions", None)
         if bot_perms is None or not bot_perms.moderate_members:
-            await fail("❌ I don't have the Timeout Members permission.")
+            await fail(f"{EMOJI['cross']} I don't have the Timeout Members permission.")
             return
         bot_id = getattr(getattr(bot, "user", None), "id", None)
         if target.id == interaction.user.id or (bot_id is not None and target.id == bot_id):
-            await fail("❌ You can't timeout that member.")
+            await fail(f"{EMOJI['cross']} You can't timeout that member.")
             return
         author_top = getattr(interaction.user, "top_role", None)
         target_top = getattr(target, "top_role", None)
@@ -103,12 +103,12 @@ class ModerationReasonModal(discord.ui.Modal):
             author_top is not None and target_top is not None
             and target_top >= author_top and interaction.user.id != guild.owner_id
         ):
-            await fail("❌ Your role is not high enough to timeout that member.")
+            await fail(f"{EMOJI['cross']} Your role is not high enough to timeout that member.")
             return
         me = getattr(guild, "me", None)
         me_top = getattr(me, "top_role", None) if me else None
         if target_top is not None and me_top is not None and target_top >= me_top:
-            await fail("❌ My role is not high enough to timeout that member.")
+            await fail(f"{EMOJI['cross']} My role is not high enough to timeout that member.")
             return
 
         duration = "10m"
@@ -118,10 +118,10 @@ class ModerationReasonModal(discord.ui.Modal):
                 reason=f"By {interaction.user} ({interaction.user.id}): {reason}",
             )
         except discord.Forbidden:
-            await fail("❌ I don't have permission to timeout that member.")
+            await fail(f"{EMOJI['cross']} I don't have permission to timeout that member.")
             return
         except Exception as exc:
-            await fail(f"❌ Timeout failed: {exc}")
+            await fail(f"{EMOJI['cross']} Timeout failed: {exc}")
             return
 
         case = add_case(guild.id, "timeout", interaction.user.id, target.id, reason, duration)
@@ -151,7 +151,7 @@ class ModerationPanelView(LuffyPanel):
             ["manage_messages", "moderate_members", "kick_members", "ban_members"],
         ):
             await interaction.response.send_message(
-                "❌ You need a moderation permission to use this panel.",
+                f"{EMOJI['cross']} You need a moderation permission to use this panel.",
                 ephemeral=True,
             )
             return False
@@ -160,21 +160,21 @@ class ModerationPanelView(LuffyPanel):
     @panel_button(label="Warn", emoji=EMOJI["warn_anim"], style=discord.ButtonStyle.secondary, row=0)
     async def warn_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not has_mod_permission(interaction.user, ["manage_messages"]):
-            await interaction.response.send_message("❌ You need Manage Messages to warn members.", ephemeral=True)
+            await interaction.response.send_message(f"{EMOJI['cross']} You need Manage Messages to warn members.", ephemeral=True)
             return
         await interaction.response.send_modal(ModerationReasonModal(self, "Warn"))
 
     @panel_button(label="Note", emoji=EMOJI["note"], style=discord.ButtonStyle.secondary, row=0)
     async def note_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not has_mod_permission(interaction.user, ["manage_messages"]):
-            await interaction.response.send_message("❌ You need Manage Messages to add notes.", ephemeral=True)
+            await interaction.response.send_message(f"{EMOJI['cross']} You need Manage Messages to add notes.", ephemeral=True)
             return
         await interaction.response.send_modal(ModerationReasonModal(self, "Note"))
 
     @panel_button(label="Timeout 10m", emoji=EMOJI["timeout"], style=discord.ButtonStyle.primary, row=0)
     async def timeout_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not has_mod_permission(interaction.user, ["moderate_members"]):
-            await interaction.response.send_message("❌ You need Timeout Members to use this action.", ephemeral=True)
+            await interaction.response.send_message(f"{EMOJI['cross']} You need Timeout Members to use this action.", ephemeral=True)
             return
         await interaction.response.send_modal(ModerationReasonModal(self, "Timeout"))
 
@@ -182,7 +182,7 @@ class ModerationPanelView(LuffyPanel):
     async def cases_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         target = self.target(interaction.guild)
         if target is None:
-            await interaction.response.send_message("❌ That member is no longer in this server.", ephemeral=True)
+            await interaction.response.send_message(f"{EMOJI['cross']} That member is no longer in this server.", ephemeral=True)
             return
         pager = CasesPager(interaction.guild, target, interaction.user.id)
         await interaction.response.send_message(embed=pager.embed(), view=pager, ephemeral=True)
@@ -195,7 +195,7 @@ class ModerationPanelView(LuffyPanel):
     async def refresh_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         target = self.target(interaction.guild)
         if target is None:
-            await interaction.response.send_message("❌ That member is no longer in this server.", ephemeral=True)
+            await interaction.response.send_message(f"{EMOJI['cross']} That member is no longer in this server.", ephemeral=True)
             return
         await interaction.response.edit_message(embed=build_moderation_panel_embed(interaction.guild, target), view=self)
 
@@ -270,7 +270,7 @@ async def modpanel(ctx, member: discord.Member):
         ctx.author,
         ["manage_messages", "moderate_members", "kick_members", "ban_members"],
     ):
-        await ctx.send("❌ You need a moderation permission to use this panel.")
+        await ctx.send(f"{EMOJI['cross']} You need a moderation permission to use this panel.")
         return
     view = ModerationPanelView(member.id)
     try:

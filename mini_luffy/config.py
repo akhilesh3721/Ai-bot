@@ -111,6 +111,15 @@ EMOJI = {
     "ttt_o_win_anim": "⭕",
     "ttt_trophy_anim": "🏆",
     "ttt_flag": "🏳️",
+    # Extended UI & session icons (auto-uploaded on startup)
+    "plus": "➕",
+    "broom": "🧹",
+    "brain": "🧠",
+    "bolt": "⚡",
+    "party_anim": "🎉",
+    "globe": "🌐",
+    "mic": "🎤",
+    "radio": "📻",
 }
 
 CHANNELS_FILE = "allowed_channels.json"

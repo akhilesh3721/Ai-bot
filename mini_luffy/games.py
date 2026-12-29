@@ -3,6 +3,7 @@ import discord
 import random
 from discord.ext import commands
 
+from .config import EMOJI
 from .core import bot
 from .embeds import ACCENT_BRAND, ACCENT_DANGER, ACCENT_GOLD, ACCENT_SUCCESS, ACCENT_WARN, meter_bar, style_embed
 from .v2 import LuffyPanel
@@ -33,11 +34,11 @@ ROASTS = [
 
 def _ship_tier(percent):
     if percent >= 90:
-        return "Soulmates 💞", discord.Color.from_rgb(255, 64, 129), "Written in the stars — lock it in!"
+        return f"Soulmates {EMOJI['heart']}", discord.Color.from_rgb(255, 64, 129), "Written in the stars — lock it in!"
     if percent >= 75:
-        return "Power Couple 🔥", discord.Color.from_rgb(255, 105, 135), "Serious sparks flying here."
+        return f"Power Couple {EMOJI['fire_anim']}", discord.Color.from_rgb(255, 105, 135), "Serious sparks flying here."
     if percent >= 55:
-        return "Good Vibes ✨", discord.Color.from_rgb(255, 159, 67), "Strong chemistry — give it a shot!"
+        return f"Good Vibes {EMOJI['sparkle_anim']}", discord.Color.from_rgb(255, 159, 67), "Strong chemistry — give it a shot!"
     if percent >= 35:
         return "It's Complicated 🤷", ACCENT_WARN, "Could go either way with some effort."
     if percent >= 15:
@@ -48,7 +49,7 @@ def _ship_tier(percent):
 @bot.command(name="8ball")
 async def eight_ball(ctx, *, question=None):
     if not question or not question.strip():
-        await ctx.send("❌ Ask a question first, chief: `,8ball <question>`")
+        await ctx.send(f"{EMOJI['cross']} Ask a question first, chief: `,8ball <question>`")
         return
     answer, tone = random.choice(EIGHT_BALL_RESPONSES)
     color = ACCENT_SUCCESS if tone == "pos" else (ACCENT_GOLD if tone == "mid" else ACCENT_DANGER)
@@ -65,7 +66,7 @@ async def eight_ball(ctx, *, question=None):
 async def roast(ctx, member: discord.Member = None):
     target = member or ctx.author
     embed = discord.Embed(
-        title="🔥 Certified Roast",
+        title=f"{EMOJI['fire_anim']} Certified Roast",
         description=f"{target.mention}, {random.choice(ROASTS)} 😭",
         color=discord.Color.from_rgb(255, 90, 31),
     )
@@ -106,7 +107,6 @@ TTT_COLOR_O = discord.Color.from_rgb(56, 224, 255)   # Matches ml_ttt_o (Electri
 
 
 def _ttt_emojis():
-    from .config import EMOJI
     return EMOJI
 
 

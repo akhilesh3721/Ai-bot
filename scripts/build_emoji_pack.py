@@ -695,6 +695,173 @@ def icon_ttt_flag():
     return img
 
 
+def icon_plus():
+    """Crisp Studio Glass emerald plus icon."""
+    mask = Image.new("L", (S, S), 0)
+    d = ImageDraw.Draw(mask)
+    round_line(d, [(256, 98), (256, 414)], 78, 255)
+    round_line(d, [(98, 256), (414, 256)], 78, 255)
+    img = apply_gradient_mask(mask, EMERALD_HI, EMERALD, diagonal=True)
+    hd = ImageDraw.Draw(img)
+    round_line(hd, [(256, 114), (256, 224)], 20, (230, 255, 240, 125))
+    round_line(hd, [(114, 256), (224, 256)], 20, (230, 255, 240, 125))
+    return img
+
+
+def icon_broom():
+    """Clean angled Studio Glass sweep broom with flared golden bristles."""
+    img = new_canvas()
+    d = ImageDraw.Draw(img)
+    # Angled handle descending from top-right to collar
+    round_line(d, [(416, 76), (274, 218)], 36, WHITE)
+    d.ellipse([398, 58, 434, 94], fill=(*SKY_HI, 255))
+    # Wide flared bristle fan (narrow near collar -> broad swept edge bottom-left)
+    br_mask = Image.new("L", (S, S), 0)
+    bd = ImageDraw.Draw(br_mask)
+    pts = rounded_polygon(
+        [(232, 206), (308, 282), (196, 444), (56, 304)],
+        corner_r=22,
+    )
+    bd.polygon(pts, fill=255)
+    # Subtle notch cutouts along the sweeping bottom-left edge
+    bd.ellipse([78, 356, 108, 386], fill=0)
+    bd.ellipse([130, 408, 160, 438], fill=0)
+    bristles = apply_gradient_mask(br_mask, AMBER_HI, mix(AMBER, (190, 75, 0), 0.25), diagonal=True)
+    img.alpha_composite(bristles)
+    # Crisp radiating bristle separation grooves
+    d = ImageDraw.Draw(img)
+    for (x1, y1), (x2, y2) in (
+        ((232, 256), (112, 344)),
+        ((254, 278), (166, 396)),
+    ):
+        round_line(d, [(x1, y1), (x2, y2)], 18, (*OBSIDIAN, 155))
+    # Wide violet collar cuff binding handle to bristles
+    round_line(d, [(216, 198), (314, 296)], 44, (*VIOLET_HI, 255))
+    round_line(d, [(222, 204), (308, 290)], 14, (255, 255, 255, 115))
+    return img
+
+
+def icon_brain():
+    """Minimal dual-hemisphere Studio Glass AI brain icon."""
+    mask = Image.new("L", (S, S), 0)
+    d = ImageDraw.Draw(mask)
+    # Left hemisphere lobes
+    d.ellipse([104, 112, 258, 258], fill=255)
+    d.ellipse([80, 184, 248, 344], fill=255)
+    d.ellipse([112, 272, 258, 412], fill=255)
+    # Right hemisphere lobes
+    d.ellipse([254, 112, 408, 258], fill=255)
+    d.ellipse([264, 184, 432, 344], fill=255)
+    d.ellipse([254, 272, 400, 412], fill=255)
+    # Slight vertical bridge
+    d.rectangle([226, 146, 286, 376], fill=255)
+    img = apply_gradient_mask(mask, ROSE_HI, VIOLET, diagonal=True)
+    # Clean centerline & fold highlights
+    hd = ImageDraw.Draw(img)
+    round_line(hd, [(256, 122), (256, 398)], 20, (*OBSIDIAN, 185))
+    _round_arc(hd, 182, 216, 48, 120, 260, 18, (255, 245, 252, 210))
+    _round_arc(hd, 330, 216, 48, 280, 60, 18, (255, 245, 252, 210))
+    _round_arc(hd, 184, 314, 44, 100, 235, 18, (255, 245, 252, 185))
+    _round_arc(hd, 328, 314, 44, 305, 80, 18, (255, 245, 252, 185))
+    return img
+
+
+def icon_bolt():
+    """Sharp glossy Studio Glass lightning bolt."""
+    mask = Image.new("L", (S, S), 0)
+    pts = [
+        (308, 52),
+        (114, 288),
+        (238, 288),
+        (202, 460),
+        (398, 224),
+        (274, 224),
+    ]
+    ImageDraw.Draw(mask).polygon(rounded_polygon(pts, corner_r=22), fill=255)
+    img = apply_gradient_mask(mask, GOLD_HI, AMBER, diagonal=True)
+    # Crisp bright core flash
+    shine = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    sd = ImageDraw.Draw(shine)
+    sd.line([(292, 92), (176, 258)], fill=(255, 255, 230, 120), width=22)
+    clipped = new_canvas()
+    clipped.paste(shine, (0, 0), mask)
+    img.alpha_composite(clipped)
+    return img
+
+
+def icon_globe():
+    """Clean Studio Glass globe with crisp meridian/latitude arcs."""
+    img = new_canvas()
+    mask = Image.new("L", (S, S), 0)
+    ImageDraw.Draw(mask).ellipse([66, 66, 446, 446], fill=255)
+    sphere = apply_gradient_mask(mask, SKY_HI, VIOLET, diagonal=True)
+    img.alpha_composite(sphere)
+    # Wireframe rings clipped inside sphere
+    lines = new_canvas()
+    ld = ImageDraw.Draw(lines)
+    ld.ellipse([66, 66, 446, 446], outline=WHITE, width=28)
+    ld.ellipse([162, 66, 350, 446], outline=WHITE, width=24)
+    ld.line([(66, 256), (446, 256)], fill=WHITE, width=24)
+    ld.line([(98, 166), (414, 166)], fill=(255, 255, 255, 210), width=20)
+    ld.line([(98, 346), (414, 346)], fill=(255, 255, 255, 210), width=20)
+    clipped = new_canvas()
+    clipped.paste(lines, (0, 0), mask)
+    img.alpha_composite(clipped)
+    return img
+
+
+def icon_mic():
+    """Tilted live broadcast microphone distinct from upright ml_lyrics."""
+    img = new_canvas()
+    d = ImageDraw.Draw(img)
+    # Angled handle
+    round_line(d, [(252, 260), (118, 394)], 56, WHITE)
+    # End cap
+    d.ellipse([80, 386, 136, 442], fill=(*SKY_HI, 255))
+    # Capsule head (emerald -> cyan)
+    cap_mask = Image.new("L", (S, S), 0)
+    cd = ImageDraw.Draw(cap_mask)
+    cd.ellipse([212, 84, 412, 284], fill=255)
+    cap = apply_gradient_mask(cap_mask, EMERALD_HI, CYAN, diagonal=True)
+    img.alpha_composite(cap)
+    # Diagonal band ring across mic head
+    d = ImageDraw.Draw(img)
+    round_line(d, [(204, 138), (358, 292)], 26, (*OBSIDIAN, 215))
+    # Broadcast sound waves on top-left & bottom-right
+    _round_arc(d, 312, 184, 144, -65, 20, 26, (*EMERALD_HI, 235))
+    _round_arc(d, 312, 184, 188, -58, 12, 20, (*CYAN, 175))
+    return img
+
+
+def icon_radio():
+    """Sleek Studio Glass music radio receiver with glowing dial and antenna."""
+    img = new_canvas()
+    d = ImageDraw.Draw(img)
+    # Antenna
+    round_line(d, [(134, 166), (366, 70)], 28, WHITE)
+    d.ellipse([352, 54, 394, 96], fill=(*EMERALD_HI, 255))
+    # Chassis
+    body_mask = Image.new("L", (S, S), 0)
+    ImageDraw.Draw(body_mask).rounded_rectangle([62, 158, 450, 424], radius=58, fill=255)
+    body = apply_gradient_mask(body_mask, VIOLET_HI, mix(VIOLET, OBSIDIAN_LO, 0.45), diagonal=True)
+    img.alpha_composite(body)
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle([66, 162, 446, 420], radius=56, outline=(255, 255, 255, 95), width=10)
+    # Frequency window
+    d.rounded_rectangle([106, 204, 406, 272], radius=22, fill=(*OBSIDIAN, 235))
+    # Glowing indicator ticks
+    for tx in (148, 198, 248, 298, 348):
+        col = EMERALD_HI if tx == 248 else (148, 163, 184)
+        h = 34 if tx == 248 else 20
+        round_line(d, [(tx, 238 - h // 2), (tx, 238 + h // 2)], 12, (*col, 255))
+    # Speaker circle on left + tuning knob on right
+    d.ellipse([116, 296, 224, 404], fill=(*OBSIDIAN, 210), outline=(255, 255, 255, 160), width=12)
+    d.ellipse([152, 332, 188, 368], fill=(*WHITE[:3], 180))
+    d.ellipse([288, 304, 388, 404], fill=(*CYAN, 255), outline=WHITE, width=14)
+    round_line(d, [(338, 326), (338, 354)], 16, (*OBSIDIAN, 220))
+    return img
+
+
 STATIC_BUILDERS = {
     "ml_play": icon_play,
     "ml_pause": icon_pause,
@@ -740,6 +907,13 @@ STATIC_BUILDERS = {
     "ml_ttt_x": icon_ttt_x,
     "ml_ttt_o": icon_ttt_o,
     "ml_ttt_flag": icon_ttt_flag,
+    "ml_plus": icon_plus,
+    "ml_broom": icon_broom,
+    "ml_brain": icon_brain,
+    "ml_bolt": icon_bolt,
+    "ml_globe": icon_globe,
+    "ml_mic": icon_mic,
+    "ml_radio": icon_radio,
 }
 
 
@@ -1106,6 +1280,57 @@ def anim_ttt_trophy_anim():
     return frames, 75
 
 
+def anim_party_anim():
+    """Animated Studio Glass party popper burst with orbiting colorful confetti."""
+    frames = []
+    n_frames = 12
+    # Cone tilted up-right from bottom-left
+    cone_pts = rounded_polygon([(86, 424), (176, 178), (334, 336)], corner_r=24)
+    particles = [
+        (286, 186, 56, -78, GOLD_HI, 22),
+        (232, 132, 14, -84, ROSE_HI, 18),
+        (344, 240, 84, -36, EMERALD_HI, 20),
+        (320, 142, 76, -86, CYAN, 16),
+        (260, 212, 34, -34, VIOLET_HI, 16),
+        (376, 186, 70, -18, AMBER_HI, 15),
+    ]
+    for f in range(n_frames):
+        p = f / n_frames
+        # Smooth pop pulse
+        pulse = math.sin(p * math.pi)
+        img = new_canvas()
+        # Cone mask
+        cm = Image.new("L", (S, S), 0)
+        ImageDraw.Draw(cm).polygon(cone_pts, fill=255)
+        cone = apply_gradient_mask(cm, GOLD_HI, ROSE, diagonal=True)
+        # Diagonal stripes clipped inside cone
+        stripes = new_canvas()
+        sd = ImageDraw.Draw(stripes)
+        sd.line([(106, 306), (218, 418)], fill=(255, 255, 255, 110), width=26)
+        sd.line([(134, 238), (274, 378)], fill=(*VIOLET_HI, 170), width=24)
+        clipped = new_canvas()
+        clipped.paste(stripes, (0, 0), cm)
+        cone.alpha_composite(clipped)
+        img.alpha_composite(cone)
+
+        d = ImageDraw.Draw(img)
+        # Rim opening ellipse
+        round_line(d, [(174, 176), (336, 338)], 24, WHITE)
+        # Bursting ribbons & confetti
+        for bx, by, dx, dy, col, sz in particles:
+            t = (p + (bx % 37) / 100.0) % 1.0
+            cx = bx + dx * t
+            cy = by + dy * t + int(24 * t * t)
+            r = max(6, int(sz * (1.0 - 0.55 * t)))
+            d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(*col[:3], 255))
+        # Starburst spark right above rim
+        sc = int(38 * (0.45 + 0.55 * pulse))
+        if sc > 10:
+            _four_point_star(d, 358, 124, sc, max(4, sc // 3), (255, 250, 210, 245))
+        frames.append(img)
+    return frames, 70
+
+
 ANIM_BUILDERS = {
     "ml_equalizer": anim_equalizer,
     "ml_vinyl_spin": anim_vinyl_spin,
@@ -1120,6 +1345,7 @@ ANIM_BUILDERS = {
     "ml_ttt_x_win_anim": anim_ttt_x_win_anim,
     "ml_ttt_o_win_anim": anim_ttt_o_win_anim,
     "ml_ttt_trophy_anim": anim_ttt_trophy_anim,
+    "ml_party_anim": anim_party_anim,
 }
 
 

@@ -28,7 +28,7 @@ CASE_STYLES = {
 }
 
 def case_style(case_type):
-    return CASE_STYLES.get(case_type, ("🛡️", str(case_type).capitalize(), discord.Color.blurple()))
+    return CASE_STYLES.get(case_type, (EMOJI["adminpanel"], str(case_type).capitalize(), discord.Color.blurple()))
 
 def _normalize_guild_data(data):
     if not isinstance(data, dict):
@@ -352,19 +352,19 @@ def hierarchy_error(ctx, member, verb, bot_user_id=None):
     """Reason a member can't be moderated by ctx.author / the bot, or None if it's fine.
     Covers self, the bot, the server owner and role-order checks in one place."""
     if member.id == ctx.author.id:
-        return f"❌ You can't {verb} yourself."
+        return f"{EMOJI['cross']} You can't {verb} yourself."
     if bot_user_id is not None and member.id == bot_user_id:
-        return "❌ Nice try."
+        return f"{EMOJI['cross']} Nice try."
     if member.id == ctx.guild.owner_id:
-        return f"❌ You can't {verb} the server owner."
+        return f"{EMOJI['cross']} You can't {verb} the server owner."
     author_top = getattr(ctx.author, "top_role", None)
     member_top = getattr(member, "top_role", None)
     if member_top is not None and author_top is not None and member_top >= author_top and ctx.author.id != ctx.guild.owner_id:
-        return f"❌ You can't {verb} someone with an equal or higher role than you."
+        return f"{EMOJI['cross']} You can't {verb} someone with an equal or higher role than you."
     bot_member = getattr(ctx.guild, "me", None)
     bot_top = getattr(bot_member, "top_role", None) if bot_member else None
     if member_top is not None and bot_top is not None and member_top >= bot_top:
-        return f"❌ I can't {verb} someone with an equal or higher role than me."
+        return f"{EMOJI['cross']} I can't {verb} someone with an equal or higher role than me."
     return None
 
 
@@ -426,7 +426,7 @@ async def ask_confirmation(ctx, action, target, extra_fields=None, reason=None):
     await view.wait()
     if view.value is None:
         try:
-            await msg.edit(content="⌛ Timed out - no action was taken.", embed=None, view=None)
+            await msg.edit(content=f"{EMOJI['loading']} Timed out - no action was taken.", embed=None, view=None)
         except Exception:
             pass
     return view.value, msg

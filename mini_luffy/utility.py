@@ -15,6 +15,7 @@ from .config import (
 from .core import bot
 from .llm import chat_async
 from .plain import plain_messages
+from .config import EMOJI
 
 
 # --- REMINDERS ---
@@ -32,16 +33,16 @@ def _spawn_reminder(coro):
 async def remindme(ctx, time_str: str, *, text):
     match = TIME_PATTERN.match(time_str.lower())
     if not match:
-        await ctx.send("⏰ Use a format like `10m`, `2h`, `30s`, or `1d`.")
+        await ctx.send(f"{EMOJI['timeout']} Use a format like `10m`, `2h`, `30s`, or `1d`.")
         return
 
     amount, unit = match.groups()
     seconds = int(amount) * TIME_UNITS[unit]
     if seconds > 7 * 86400:
-        await ctx.send("⏰ Max reminder time is 7 days.")
+        await ctx.send(f"{EMOJI['timeout']} Max reminder time is 7 days.")
         return
 
-    await ctx.send(f"⏰ Got it, I'll remind you in {time_str}.")
+    await ctx.send(f"{EMOJI['timeout']} Got it, I'll remind you in {time_str}.")
     author = ctx.author
     channel = ctx.channel
 
@@ -71,10 +72,10 @@ async def ask_deep(ctx, *, question: str):
         return
     question = (question or "").strip()[:PROMPT_CHAR_CAP]
     if not question:
-        await ctx.send("❌ Ask me a question to research: `/ask-deep <question>`")
+        await ctx.send(f"{EMOJI['cross']} Ask me a question to research: `/ask-deep <question>`")
         return
     if is_rate_limited(ctx.author.id, DEEP_RATE_LIMIT_SECONDS):
-        msg = f"⏳ Slow down a bit - try again in about {DEEP_RATE_LIMIT_SECONDS}s."
+        msg = f"{EMOJI['loading']} Slow down a bit - try again in about {DEEP_RATE_LIMIT_SECONDS}s."
         if getattr(ctx, "interaction", None) is not None:
             await ctx.send(msg, ephemeral=True)
         else:
@@ -119,7 +120,7 @@ async def ask_deep(ctx, *, question: str):
         print(f"Ask-deep error: {e!r}")
         try:
             with plain_messages():
-                await ctx.send("❌ Deep research failed right now. Try again in a bit.")
+                await ctx.send(f"{EMOJI['cross']} Deep research failed right now. Try again in a bit.")
         except Exception:
             pass
 
@@ -137,7 +138,7 @@ async def summarize(ctx, count: int = 20):
         messages = [m async for m in ctx.channel.history(limit=count) if not m.author.bot]
     except Exception as e:
         print(f"Summarize history error: {e}")
-        await ctx.send("❌ Couldn't read this channel's history.")
+        await ctx.send(f"{EMOJI['cross']} Couldn't read this channel's history.")
         return
     if not messages:
         await ctx.send("Nothing to summarize.")
@@ -160,8 +161,8 @@ async def summarize(ctx, count: int = 20):
             summary, _ = await chat_async(prompt_messages, SUMMARY_MAX_TOKENS, temperature=0.3)
             summary = filter_cursed_words(summary) or "I couldn't generate a summary."
         with plain_messages():
-            await ctx.send(f"📝 **Summary of last {len(messages)} messages:**\n{summary[:1900]}")
+            await ctx.send(f"{EMOJI['note']} **Summary of last {len(messages)} messages:**\n{summary[:1900]}")
     except Exception as e:
         print(f"Summarize error: {e}")
         with plain_messages():
-            await ctx.send("❌ Couldn't summarize right now.")
+            await ctx.send(f"{EMOJI['cross']} Couldn't summarize right now.")

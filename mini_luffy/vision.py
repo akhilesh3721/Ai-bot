@@ -17,6 +17,7 @@ from .config import (
     VISION_TIMEOUT_SECONDS,
 )
 from .llm import chat_async
+from .config import EMOJI
 
 # Keep the inlined payload comfortably below NVIDIA's request-size limits.
 MAX_INLINE_IMAGE_BYTES = 6 * 1024 * 1024
@@ -79,10 +80,10 @@ def vision_error_reply(error):
             "(provider safety/service outage, not your image). Please try again later."
         )
     if "429" in text or "rate limit" in text or "quota" in text or "resource_exhausted" in text:
-        return "⏳ Image analysis rate limit reached. Please try again in a bit."
+        return f"{EMOJI['loading']} Image analysis rate limit reached. Please try again in a bit."
     if "timeout" in text or "timed out" in text:
-        return "⌛ Image analysis took too long. Please try again."
-    return "❌ Couldn't analyze that image right now."
+        return f"{EMOJI['loading']} Image analysis took too long. Please try again."
+    return f"{EMOJI['cross']} Couldn't analyze that image right now."
 
 
 _SAFETY_ERROR_MARKERS = (

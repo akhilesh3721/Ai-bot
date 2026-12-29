@@ -22,6 +22,7 @@ from .settings import (
     dj_check,
     fairplay_enabled,
 )
+from ..config import EMOJI
 
 
 def _clip(value, limit):
@@ -36,26 +37,26 @@ async def seek(ctx, time_str: str):
         return
     player: LuffyPlayer = ctx.voice_client
     if player is None or not player.current:
-        await ctx.send("❌ Nothing is playing.")
+        await ctx.send(f"{EMOJI['cross']} Nothing is playing.")
         return
     if getattr(player.current, "is_stream", False):
-        await ctx.send("❌ Can't seek on a live stream.")
+        await ctx.send(f"{EMOJI['cross']} Can't seek on a live stream.")
         return
     seconds = parse_seek_time(time_str)
     if seconds is None:
-        await ctx.send("❌ Use a format like `90` (seconds) or `1:30` (mm:ss).")
+        await ctx.send(f"{EMOJI['cross']} Use a format like `90` (seconds) or `1:30` (mm:ss).")
         return
     duration_ms = getattr(player.current, "length", 0) or 0
     target_ms = seconds * 1000
     if duration_ms and target_ms >= duration_ms:
-        await ctx.send(f"❌ That's past the end of the track ({format_duration(duration_ms)}).")
+        await ctx.send(f"{EMOJI['cross']} That's past the end of the track ({format_duration(duration_ms)}).")
         return
     try:
         await player.seek(target_ms)
     except Exception as e:
-        await ctx.send(f"❌ Couldn't seek: {e}")
+        await ctx.send(f"{EMOJI['cross']} Couldn't seek: {e}")
         return
-    await ctx.send(f"⏩ Seeked to **{format_duration(target_ms)}**.")
+    await ctx.send(f"{EMOJI['fwd']} Seeked to **{format_duration(target_ms)}**.")
     await refresh_now_playing(player)
 
 
@@ -104,11 +105,11 @@ async def handle_song_request(message):
     voice_state = getattr(message.author, "voice", None)
     voice_channel = getattr(voice_state, "channel", None)
     if voice_channel is None:
-        await notice(f"{message.author.mention} ❌ Join a voice channel first.")
+        await notice(f"{message.author.mention} {EMOJI['cross']} Join a voice channel first.")
         return
 
     if not await ensure_lavalink_connected():
-        await notice(f"{message.author.mention} ❌ Music system is unavailable right now (Lavalink is down).")
+        await notice(f"{message.author.mention} {EMOJI['cross']} Music system is unavailable right now (Lavalink is down).")
         return
 
     cancel_empty_vc_timer(guild.id)
@@ -126,7 +127,7 @@ async def handle_song_request(message):
                 await player.move_to(voice_channel)
     except Exception as e:
         print(f"Song request voice connect failed: {e}")
-        await notice(f"{message.author.mention} ❌ Couldn't join your voice channel.")
+        await notice(f"{message.author.mention} {EMOJI['cross']} Couldn't join your voice channel.")
         return
 
     player.home = message.channel
@@ -136,7 +137,7 @@ async def handle_song_request(message):
         print(f"Song request search failed: {e!r}")
         result = None
     if result is None:
-        await notice(f"{message.author.mention} ❌ Couldn't find that: {query[:200]}")
+        await notice(f"{message.author.mention} {EMOJI['cross']} Couldn't find that: {query[:200]}")
         return
 
     refresh = False
@@ -146,19 +147,19 @@ async def handle_song_request(message):
             snapshot = (list(player.queue), player.queue.mode)
             if isinstance(result, wavelink.Playlist):
                 if not result.tracks:
-                    await notice(f"{message.author.mention} ❌ Couldn't find that: {query[:200]}")
+                    await notice(f"{message.author.mention} {EMOJI['cross']} Couldn't find that: {query[:200]}")
                     return
                 for t in result.tracks:
                     t.extras = {"requester": message.author.display_name}
                 added = await player.queue.put_wait(result)
                 if added <= 0:
-                    await notice(f"{message.author.mention} ❌ Couldn't queue that: {query[:200]}")
+                    await notice(f"{message.author.mention} {EMOJI['cross']} Couldn't queue that: {query[:200]}")
                     return
             else:
                 result.extras = {"requester": message.author.display_name}
                 added = await player.queue.put_wait(result)
                 if added <= 0:
-                    await notice(f"{message.author.mention} ❌ Couldn't queue that: {query[:200]}")
+                    await notice(f"{message.author.mention} {EMOJI['cross']} Couldn't queue that: {query[:200]}")
                     return
             if fairplay_enabled[guild.id]:
                 apply_fairplay_order(player)
@@ -186,7 +187,7 @@ async def handle_song_request(message):
             except Exception:
                 pass
         print(f"Song request queueing failed: {e!r}")
-        await notice(f"{message.author.mention} ❌ Something went wrong queueing that.")
+        await notice(f"{message.author.mention} {EMOJI['cross']} Something went wrong queueing that.")
         return
 
     if refresh and player.current:

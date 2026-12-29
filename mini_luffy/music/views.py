@@ -26,6 +26,7 @@ from .player import (
 )
 from .playlists import MAX_TRACKS_PER_PLAYLIST, _mutable_user_playlists, get_user_playlists, save_playlists
 from .settings import (
+    auto_lyrics_enabled,
     autoplay_enabled,
     fairplay_enabled,
     guild_effect,
@@ -41,16 +42,16 @@ from ..v2 import LuffyPanel, panel_button
 recent_tracks = defaultdict(lambda: deque(maxlen=15))  # guild_id -> deque of dicts or legacy strings
 
 EFFECT_CHOICES = [
-    ("off", "Flat (Off)", "Clear active audio filter preset", "🔇"),
-    ("bassboost", "Bassboost", "Punchy low-end boost", "🔊"),
-    ("nightcore", "Nightcore", "Faster tempo + higher pitch", "⚡"),
+    ("off", "Flat (Off)", "Clear active audio filter preset", EMOJI["volume_mute"]),
+    ("bassboost", "Bassboost", "Punchy low-end boost", EMOJI["volumeup"]),
+    ("nightcore", "Nightcore", "Faster tempo + higher pitch", EMOJI["bolt"]),
     ("vaporwave", "Vaporwave", "Slowed + dreamy pitch down", "🌊"),
-    ("8d", "8D Audio", "Smooth rotating surround pan", "🎧"),
+    ("8d", "8D Audio", "Smooth rotating surround pan", EMOJI["musicplayer"]),
     ("rotation", "Rotation", "Stronger left-right pan sweep", "🌀"),
-    ("treble", "Treble Boost", "Crisp vocal and hi-hat sparkle", "✨"),
-    ("karaoke", "Karaoke", "Vocal reduction filter", "🎤"),
+    ("treble", "Treble Boost", "Crisp vocal and hi-hat sparkle", EMOJI["sparkle_anim"]),
+    ("karaoke", "Karaoke", "Vocal reduction filter", EMOJI["mic"]),
     ("tremolo", "Tremolo", "Rhythmic volume pulse", "〰️"),
-    ("vibrato", "Vibrato", "Wobbly pitch modulation", "🎵"),
+    ("vibrato", "Vibrato", "Wobbly pitch modulation", EMOJI["note_float"]),
 ]
 
 
@@ -94,7 +95,7 @@ def like_current_track(user_id, track):
     return add_favorite_track(user_id, track) == "added"
 
 
-async def _refresh_after_action(interaction, player, fallback="✅ Done."):
+async def _refresh_after_action(interaction, player, fallback=f"{EMOJI['check']} Done."):
     ok = await refresh_now_playing(player, interaction=interaction)
     if not ok:
         try:
@@ -187,6 +188,7 @@ def _build_studio_embed(guild_id, player: LuffyPlayer | None):
     e.add_field(name="Loop", value=f"`{_loop_mode_label(player)}`", inline=True)
     e.add_field(name="24/7", value=f"`{'On' if persistent_247.get(guild_id) else 'Off'}`", inline=True)
     e.add_field(name="Fairplay", value=f"`{'On' if fairplay_enabled.get(guild_id) else 'Off'}`", inline=True)
+    e.add_field(name="Auto Lyrics", value=f"`{'On' if auto_lyrics_enabled.get(guild_id) else 'Off'}`", inline=True)
     qlen = len(getattr(player, "queue", ()) or ())
     qdur = format_duration(queue_duration_ms(player)) if qlen else "0:00"
     e.add_field(name="Queue", value=f"`{qlen}` track(s)  •  `{qdur}` total", inline=False)
@@ -254,7 +256,7 @@ class EffectSelect(discord.ui.Select):
             return
         player = self.panel._player(interaction)
         if player is None or not getattr(player, "connected", False):
-            await interaction.response.send_message("❌ Not connected to voice.", ephemeral=True)
+            await interaction.response.send_message(f"{EMOJI['cross']} Not connected to voice.", ephemeral=True)
             return
         choice = self.values[0]
         previous = guild_effect.get(self.panel.guild_id)
@@ -263,7 +265,7 @@ class EffectSelect(discord.ui.Select):
             await apply_filters(player)
         except Exception as e:
             guild_effect[self.panel.guild_id] = previous
-            await interaction.response.send_message(f"❌ Couldn't apply FX preset: {e}", ephemeral=True)
+            await interaction.response.send_message(f"{EMOJI['cross']} Couldn't apply FX preset: {e}", ephemeral=True)
             return
         save_music_settings()
         # Update default markers so dropdown reflects active effect
@@ -282,6 +284,19 @@ class FullMusicControlsView(LuffyPanel):
         super().__init__(timeout=120, embed=_build_studio_embed(guild_id, player))
         self.guild_id = guild_id
         self.add_item(EffectSelect(self))
+        self._sync_toggles()
+
+    def _sync_toggles(self):
+        on, off = discord.ButtonStyle.success, discord.ButtonStyle.secondary
+        mapping = (
+            ("toggle_fairplay", bool(fairplay_enabled.get(self.guild_id))),
+            ("toggle_247", bool(persistent_247.get(self.guild_id))),
+            ("auto_lyrics_btn", bool(auto_lyrics_enabled.get(self.guild_id))),
+        )
+        for name, enabled in mapping:
+            btn = self.control_by_name(name)
+            if btn is not None:
+                btn.style = on if enabled else off
 
     def _player(self, interaction) -> LuffyPlayer | None:
         guild = getattr(interaction, "guild", None)
@@ -290,7 +305,7 @@ class FullMusicControlsView(LuffyPanel):
     async def _dj_ok(self, interaction):
         if has_dj_permission(interaction.user):
             return True
-        await interaction.response.send_message("❌ You need the DJ role (or Manage Server) to control music.", ephemeral=True)
+        await interaction.response.send_message(f"{EMOJI['cross']} You need the DJ role (or Manage Server) to control music.", ephemeral=True)
         return False
 
     async def _set_vol(self, interaction, new_vol):
@@ -298,13 +313,13 @@ class FullMusicControlsView(LuffyPanel):
             return
         player = self._player(interaction)
         if player is None:
-            await interaction.response.send_message("❌ Not connected to voice.", ephemeral=True)
+            await interaction.response.send_message(f"{EMOJI['cross']} Not connected to voice.", ephemeral=True)
             return
         new_vol = max(0, min(100, int(new_vol)))
         try:
             await player.set_volume(new_vol)
         except Exception as e:
-            await interaction.response.send_message(f"❌ Couldn't change volume: {e}", ephemeral=True)
+            await interaction.response.send_message(f"{EMOJI['cross']} Couldn't change volume: {e}", ephemeral=True)
             return
         await interaction.response.edit_message(embed=_build_studio_embed(self.guild_id, player), view=self)
         await refresh_now_playing(player)
@@ -334,12 +349,12 @@ class FullMusicControlsView(LuffyPanel):
             return
         player = self._player(interaction)
         if player is None or not player.current:
-            await interaction.response.send_message("❌ Nothing is playing.", ephemeral=True)
+            await interaction.response.send_message(f"{EMOJI['cross']} Nothing is playing.", ephemeral=True)
             return
         try:
             await player.seek(0)
         except Exception as e:
-            await interaction.response.send_message(f"❌ Couldn't replay: {e}", ephemeral=True)
+            await interaction.response.send_message(f"{EMOJI['cross']} Couldn't replay: {e}", ephemeral=True)
             return
         await interaction.response.edit_message(embed=_build_studio_embed(self.guild_id, player), view=self)
         await refresh_now_playing(player)
@@ -356,6 +371,7 @@ class FullMusicControlsView(LuffyPanel):
             async with player.queue_lock:
                 apply_fairplay_order(player)
         save_music_settings()
+        self._sync_toggles()
         await interaction.response.edit_message(embed=_build_studio_embed(self.guild_id, player), view=self)
         if player and player.current:
             await refresh_now_playing(player)
@@ -366,6 +382,7 @@ class FullMusicControlsView(LuffyPanel):
             return
         persistent_247[self.guild_id] = not persistent_247[self.guild_id]
         save_music_settings()
+        self._sync_toggles()
         player = self._player(interaction)
         await interaction.response.edit_message(embed=_build_studio_embed(self.guild_id, player), view=self)
         if player and player.current:
@@ -377,7 +394,7 @@ class FullMusicControlsView(LuffyPanel):
             return
         player = self._player(interaction)
         if player is None:
-            await interaction.response.send_message("❌ Not connected to voice.", ephemeral=True)
+            await interaction.response.send_message(f"{EMOJI['cross']} Not connected to voice.", ephemeral=True)
             return
         async with player.queue_lock:
             cleared = len(player.queue)
@@ -395,7 +412,7 @@ class FullMusicControlsView(LuffyPanel):
     async def library_recent(self, interaction: discord.Interaction, button: discord.ui.Button):
         recent = recent_tracks.get(self.guild_id)
         if not recent:
-            await interaction.response.send_message("❌ Nothing played yet this session.", ephemeral=True)
+            await interaction.response.send_message(f"{EMOJI['cross']} Nothing played yet this session.", ephemeral=True)
             return
         lines = [_format_recent_entry(i + 1, entry) for i, entry in enumerate(reversed(recent))]
         embed = discord.Embed(
@@ -412,7 +429,7 @@ class FullMusicControlsView(LuffyPanel):
     async def info_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         player = self._player(interaction)
         if player is None or not player.current:
-            await interaction.response.send_message("❌ Nothing is playing.", ephemeral=True)
+            await interaction.response.send_message(f"{EMOJI['cross']} Nothing is playing.", ephemeral=True)
             return
         await interaction.response.send_message(embed=_build_track_info_embed(player, player.current), ephemeral=True)
 
@@ -420,17 +437,29 @@ class FullMusicControlsView(LuffyPanel):
     async def save_fav_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         player = self._player(interaction)
         if player is None or not player.current:
-            await interaction.response.send_message("❌ Nothing is playing.", ephemeral=True)
+            await interaction.response.send_message(f"{EMOJI['cross']} Nothing is playing.", ephemeral=True)
             return
         status = add_favorite_track(interaction.user.id, player.current)
         title = _clip(getattr(player.current, "title", None) or "Unknown", 120)
         messages = {
             "added": f"{EMOJI['heart']} Saved **{title}** to your **Favourite** playlist.",
-            "exists": f"💛 **{title}** is already in your **Favourite** playlist.",
-            "full": f"❌ Your **Favourite** playlist is full ({MAX_TRACKS_PER_PLAYLIST} songs max).",
-            "no_uri": "❌ This track has no shareable URL, so it can't be saved.",
+            "exists": f"{EMOJI['heart']} **{title}** is already in your **Favourite** playlist.",
+            "full": f"{EMOJI['cross']} Your **Favourite** playlist is full ({MAX_TRACKS_PER_PLAYLIST} songs max).",
+            "no_uri": f"{EMOJI['cross']} This track has no shareable URL, so it can't be saved.",
         }
         await interaction.response.send_message(messages[status], ephemeral=True)
+
+    @panel_button(label="Auto Lyrics", emoji=EMOJI["mic"], style=discord.ButtonStyle.secondary, row=3)
+    async def auto_lyrics_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not await self._dj_ok(interaction):
+            return
+        auto_lyrics_enabled[self.guild_id] = not auto_lyrics_enabled[self.guild_id]
+        save_music_settings()
+        self._sync_toggles()
+        player = self._player(interaction)
+        await interaction.response.edit_message(embed=_build_studio_embed(self.guild_id, player), view=self)
+        if player and player.current:
+            await refresh_now_playing(player)
 
     @panel_button(label="Refresh", emoji=EMOJI["refresh_anim"], style=discord.ButtonStyle.secondary, row=3)
     async def refresh_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -495,7 +524,7 @@ class MusicControlView(LuffyPanel):
     async def _dj_ok(self, interaction):
         if has_dj_permission(interaction.user):
             return True
-        await interaction.response.send_message("❌ You need the DJ role (or Manage Server) to control music.", ephemeral=True)
+        await interaction.response.send_message(f"{EMOJI['cross']} You need the DJ role (or Manage Server) to control music.", ephemeral=True)
         return False
 
     async def _seek_delta(self, interaction, delta_ms):
@@ -503,10 +532,10 @@ class MusicControlView(LuffyPanel):
             return
         player = self._get_player(interaction)
         if player is None or not player.current:
-            await interaction.response.send_message("❌ Nothing is playing.", ephemeral=True)
+            await interaction.response.send_message(f"{EMOJI['cross']} Nothing is playing.", ephemeral=True)
             return
         if getattr(player.current, "is_stream", False):
-            await interaction.response.send_message("❌ Can't seek on a live stream.", ephemeral=True)
+            await interaction.response.send_message(f"{EMOJI['cross']} Can't seek on a live stream.", ephemeral=True)
             return
         dur = int(getattr(player.current, "length", 0) or 0)
         target = max(0, int(player.position or 0) + delta_ms)
@@ -516,7 +545,7 @@ class MusicControlView(LuffyPanel):
         try:
             await player.seek(target)
         except Exception as e:
-            await _action_failed(interaction, f"❌ Couldn't seek: {e}")
+            await _action_failed(interaction, f"{EMOJI['cross']} Couldn't seek: {e}")
             return
         await _refresh_after_action(interaction, player, f"{EMOJI['fwd']} Seeked to {format_duration(target)}.")
 
@@ -527,14 +556,14 @@ class MusicControlView(LuffyPanel):
             return
         player = self._get_player(interaction)
         if player is None:
-            await interaction.response.send_message("❌ Not connected to voice.", ephemeral=True)
+            await interaction.response.send_message(f"{EMOJI['cross']} Not connected to voice.", ephemeral=True)
             return
         if not has_previous_track(player):
-            await interaction.response.send_message("❌ No previous track found in history.", ephemeral=True)
+            await interaction.response.send_message(f"{EMOJI['cross']} No previous track found in history.", ephemeral=True)
             return
         await interaction.response.defer(ephemeral=True)
         ok, message = await play_previous(player)
-        text = (f"{EMOJI['prev']} " if ok else "❌ ") + message
+        text = (f"{EMOJI['prev']} " if ok else f"{EMOJI['cross']} ") + message
         try:
             await interaction.edit_original_response(content=text)
         except Exception:
@@ -553,7 +582,7 @@ class MusicControlView(LuffyPanel):
             return
         player = self._get_player(interaction)
         if player is None or not player.current:
-            await interaction.response.send_message("❌ Nothing is playing.", ephemeral=True)
+            await interaction.response.send_message(f"{EMOJI['cross']} Nothing is playing.", ephemeral=True)
             return
         await interaction.response.defer()
         try:
@@ -564,9 +593,9 @@ class MusicControlView(LuffyPanel):
                 schedule_now_playing_updates(player)
         except Exception as e:
             print(f"[Music] pause toggle failed: {e!r}")
-            await _action_failed(interaction, f"❌ Couldn't toggle pause: {e}")
+            await _action_failed(interaction, f"{EMOJI['cross']} Couldn't toggle pause: {e}")
             return
-        await _refresh_after_action(interaction, player, "⏯️ Toggled.")
+        await _refresh_after_action(interaction, player, f"{EMOJI['pause']} Toggled.")
 
     @panel_button(emoji=EMOJI["fwd"], label="10s", style=discord.ButtonStyle.secondary, row=0)
     async def forward_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -578,13 +607,13 @@ class MusicControlView(LuffyPanel):
             return
         player = self._get_player(interaction)
         if player is None or not player.playing:
-            await interaction.response.send_message("❌ Nothing to skip.", ephemeral=True)
+            await interaction.response.send_message(f"{EMOJI['cross']} Nothing to skip.", ephemeral=True)
             return
         await interaction.response.defer(ephemeral=True)
         try:
             await player.skip()
         except Exception as e:
-            await _action_failed(interaction, f"❌ Couldn't skip: {e}")
+            await _action_failed(interaction, f"{EMOJI['cross']} Couldn't skip: {e}")
             return
         try:
             await interaction.edit_original_response(content=f"{EMOJI['arrowright']} Skipped.")
@@ -601,7 +630,7 @@ class MusicControlView(LuffyPanel):
             return
         player = self._get_player(interaction)
         if player is None:
-            await interaction.response.send_message("❌ Not connected to voice.", ephemeral=True)
+            await interaction.response.send_message(f"{EMOJI['cross']} Not connected to voice.", ephemeral=True)
             return
         state = _cycle_loop_mode(player)
         await interaction.response.defer()
@@ -613,7 +642,7 @@ class MusicControlView(LuffyPanel):
             return
         player = self._get_player(interaction)
         if player is None:
-            await interaction.response.send_message("❌ Not connected to voice.", ephemeral=True)
+            await interaction.response.send_message(f"{EMOJI['cross']} Not connected to voice.", ephemeral=True)
             return
         if player.autoplay == wavelink.AutoPlayMode.enabled:
             player.autoplay = wavelink.AutoPlayMode.partial
@@ -636,7 +665,7 @@ class MusicControlView(LuffyPanel):
             return
         player = self._get_player(interaction)
         if player is None or len(player.queue) < 2:
-            await interaction.response.send_message("❌ Need at least 2 queued songs to shuffle.", ephemeral=True)
+            await interaction.response.send_message(f"{EMOJI['cross']} Need at least 2 queued songs to shuffle.", ephemeral=True)
             return
         async with player.queue_lock:
             player.queue.shuffle()
@@ -647,7 +676,7 @@ class MusicControlView(LuffyPanel):
     async def queue_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         player = self._get_player(interaction)
         if player is None or (not getattr(player, "current", None) and player.queue.is_empty):
-            await interaction.response.send_message("❌ Queue is empty.", ephemeral=True)
+            await interaction.response.send_message(f"{EMOJI['cross']} Queue is empty.", ephemeral=True)
             return
         view = QueueView(player, page=1)
         await interaction.response.send_message(view=view, ephemeral=True)
@@ -662,15 +691,15 @@ class MusicControlView(LuffyPanel):
     async def like_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         player = self._get_player(interaction)
         if player is None or not player.current:
-            await interaction.response.send_message("❌ Nothing is playing.", ephemeral=True)
+            await interaction.response.send_message(f"{EMOJI['cross']} Nothing is playing.", ephemeral=True)
             return
         status = add_favorite_track(interaction.user.id, player.current)
         title = _clip(getattr(player.current, "title", None) or "Unknown", 120)
         messages = {
             "added": f"{EMOJI['heart']} Saved **{title}** to your **Favourite** playlist.",
-            "exists": f"💛 **{title}** is already in your **Favourite** playlist.",
-            "full": f"❌ Your **Favourite** playlist is full ({MAX_TRACKS_PER_PLAYLIST} songs max).",
-            "no_uri": "❌ This track has no shareable URL, so it can't be saved.",
+            "exists": f"{EMOJI['heart']} **{title}** is already in your **Favourite** playlist.",
+            "full": f"{EMOJI['cross']} Your **Favourite** playlist is full ({MAX_TRACKS_PER_PLAYLIST} songs max).",
+            "no_uri": f"{EMOJI['cross']} This track has no shareable URL, so it can't be saved.",
         }
         await interaction.response.send_message(messages[status], ephemeral=True)
 
@@ -680,7 +709,7 @@ class MusicControlView(LuffyPanel):
             return
         player = self._get_player(interaction)
         if player is None:
-            await interaction.response.send_message("❌ Not connected to voice.", ephemeral=True)
+            await interaction.response.send_message(f"{EMOJI['cross']} Not connected to voice.", ephemeral=True)
             return
         await interaction.response.defer()
         last_track = getattr(player, "current", None) or self._last_track
@@ -696,7 +725,7 @@ class MusicControlView(LuffyPanel):
                 for queued in saved_items:
                     player.queue.put(queued)
                 player.queue.mode = saved_mode
-            await _action_failed(interaction, f"❌ Couldn't stop playback: {e}")
+            await _action_failed(interaction, f"{EMOJI['cross']} Couldn't stop playback: {e}")
             return
         cancel_now_playing_updates(self.guild_id)
         self._now_playing_disabled = True
@@ -868,10 +897,10 @@ class QueueView(LuffyPanel):
     @panel_button(label="Shuffle", emoji=EMOJI["shuffle"], style=discord.ButtonStyle.secondary, row=1)
     async def shuffle_q_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not has_dj_permission(interaction.user):
-            await interaction.response.send_message("❌ You need the DJ role (or Manage Server) to shuffle.", ephemeral=True)
+            await interaction.response.send_message(f"{EMOJI['cross']} You need the DJ role (or Manage Server) to shuffle.", ephemeral=True)
             return
         if len(self.player.queue) < 2:
-            await interaction.response.send_message("❌ Need at least 2 tracks to shuffle.", ephemeral=True)
+            await interaction.response.send_message(f"{EMOJI['cross']} Need at least 2 tracks to shuffle.", ephemeral=True)
             return
         async with self.player.queue_lock:
             self.player.queue.shuffle()
@@ -881,7 +910,7 @@ class QueueView(LuffyPanel):
     @panel_button(label="Clear Up", emoji=EMOJI["trash"], style=discord.ButtonStyle.secondary, row=1)
     async def clear_q_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not has_dj_permission(interaction.user):
-            await interaction.response.send_message("❌ You need the DJ role (or Manage Server) to clear the queue.", ephemeral=True)
+            await interaction.response.send_message(f"{EMOJI['cross']} You need the DJ role (or Manage Server) to clear the queue.", ephemeral=True)
             return
         async with self.player.queue_lock:
             self.player.queue.clear()

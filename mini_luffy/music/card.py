@@ -21,6 +21,7 @@ from .player import (
     track_requester,
 )
 from .settings import (
+    auto_lyrics_enabled,
     autoplay_enabled,
     fairplay_enabled,
     guild_effect,
@@ -682,12 +683,14 @@ def build_now_playing_embeds(player: LuffyPlayer, track, *, ended=False, ended_l
         chips.append(f"{EMOJI['recordbutton']} **24/7**")
     if fairplay_enabled.get(gid):
         chips.append(f"{EMOJI['fairplay']} **Fair**")
+    if auto_lyrics_enabled.get(gid):
+        chips.append(f"{EMOJI['mic']} **Lyrics**")
     if effect:
         chips.append(f"{EMOJI['settings']} **{effect.title()}**")
     if speed and speed != 1.0:
-        chips.append(f"⚡ **{speed:g}x**")
+        chips.append(f"{EMOJI['bolt']} **{speed:g}x**")
     if pitch:
-        chips.append(f"🎼 **{pitch:+.1f}st**")
+        chips.append(f"{EMOJI['note_float']} **{pitch:+.1f}st**")
 
     controls = discord.Embed(
         description="  •  ".join(chips)[:4000],
@@ -719,7 +722,7 @@ def build_now_playing_embeds(player: LuffyPlayer, track, *, ended=False, ended_l
     elif autoplay_on:
         controls.add_field(
             name="Up Next",
-            value="-# ♾️ Autoplay is on — I'll pick a similar track when this finishes.",
+            value=f"-# {EMOJI['autoplay']} Autoplay is on — I'll pick a similar track when this finishes.",
             inline=False,
         )
     else:

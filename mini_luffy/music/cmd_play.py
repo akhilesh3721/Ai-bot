@@ -41,16 +41,16 @@ async def ensure_voice(ctx, *, notify=None) -> LuffyPlayer | None:
     author = getattr(ctx, "author", None) or getattr(ctx, "user", None)
     guild = getattr(ctx, "guild", None)
     if author is None or guild is None:
-        await send("❌ This can only be used in a server.")
+        await send(f"{EMOJI['cross']} This can only be used in a server.")
         return None
     voice_state = getattr(author, "voice", None)
     channel = getattr(voice_state, "channel", None)
     if channel is None:
-        await send("❌ Join a voice channel first.")
+        await send(f"{EMOJI['cross']} Join a voice channel first.")
         return None
 
     if not await ensure_lavalink_connected():
-        await send("❌ Music system is unavailable right now (Lavalink is down). Try again shortly.")
+        await send(f"{EMOJI['cross']} Music system is unavailable right now (Lavalink is down). Try again shortly.")
         return None
 
     cancel_empty_vc_timer(guild.id)
@@ -60,7 +60,7 @@ async def ensure_voice(ctx, *, notify=None) -> LuffyPlayer | None:
         try:
             player = await connect_fresh_player(channel)
         except Exception as e:
-            await send(f"❌ Couldn't join voice: {e}")
+            await send(f"{EMOJI['cross']} Couldn't join voice: {e}")
             return None
         player.autoplay = wavelink.AutoPlayMode.enabled if autoplay_enabled[guild.id] else wavelink.AutoPlayMode.partial
         await update_voice_status(player, render_voice_status(player, idle=True))
@@ -71,13 +71,13 @@ async def ensure_voice(ctx, *, notify=None) -> LuffyPlayer | None:
             try:
                 player = await reconnect_player(guild, channel, home=home, old_player=player)
             except Exception as e:
-                await send(f"❌ Couldn't reconnect voice: {e}")
+                await send(f"{EMOJI['cross']} Couldn't reconnect voice: {e}")
                 return None
         elif getattr(player, "channel", None) != channel:
             try:
                 await player.move_to(channel)
             except Exception as e:
-                await send(f"❌ Couldn't move to your channel: {e}")
+                await send(f"{EMOJI['cross']} Couldn't move to your channel: {e}")
                 return None
     player.home = home
     return player
@@ -123,7 +123,7 @@ async def stay247(ctx):
         if on
         else " Normal idle auto-leave resumed."
     )
-    await ctx.send(f"📻 24/7 mode turned **{'ON' if on else 'OFF'}**.{extra}")
+    await ctx.send(f"{EMOJI['radio']} 24/7 mode turned **{'ON' if on else 'OFF'}**.{extra}")
     player: LuffyPlayer = ctx.voice_client
     if player and player.current:
         await refresh_now_playing(player)
@@ -144,7 +144,7 @@ async def run_search_panel(target, query: str, *, ephemeral: bool = False):
 
     entries = await search_tracks(query, limit=10)
     if not entries:
-        await send_msg(f"❌ No results for **{query[:60]}**. Try `,play` for direct links or playlists.")
+        await send_msg(f"{EMOJI['cross']} No results for **{query[:60]}**. Try `,play` for direct links or playlists.")
         return
 
     preview_lines = []
@@ -211,7 +211,7 @@ async def run_search_panel(target, query: str, *, ephemeral: bool = False):
                 except (ValueError, IndexError):
                     continue
             if not picked:
-                await notify("❌ That search result is no longer valid.")
+                await notify(f"{EMOJI['cross']} That search result is no longer valid.")
                 return
 
             started = False
@@ -244,7 +244,7 @@ async def run_search_panel(target, query: str, *, ephemeral: bool = False):
                     except Exception:
                         pass
                 print(f"[Music] SearchSelect queueing failed: {e!r}")
-                await notify(f"❌ Something went wrong queueing that: {e}")
+                await notify(f"{EMOJI['cross']} Something went wrong queueing that: {e}")
                 return
 
             owner_view.stop()
@@ -262,7 +262,7 @@ async def run_search_panel(target, query: str, *, ephemeral: bool = False):
                     for i, t in enumerate(picked)
                 ]
                 result_embed = discord.Embed(
-                    title=f"{EMOJI['playbuttton'] + ' Started Playback' if started else '➕ Queued'} • {len(picked)} Track(s)",
+                    title=f"{EMOJI['playbuttton'] + ' Started Playback' if started else EMOJI['plus'] + ' Queued'} • {len(picked)} Track(s)",
                     description="\n".join(lines)[:3500],
                     color=ACCENT_MUSIC,
                 )
@@ -287,7 +287,7 @@ async def run_search_panel(target, query: str, *, ephemeral: bool = False):
             if self.message:
                 try:
                     await self.message.edit(
-                        embed=discord.Embed(description="⌛ Search expired — run `,search` again.", color=ACCENT_WARN),
+                        embed=discord.Embed(description=f"{EMOJI['loading']} Search expired — run `,search` again.", color=ACCENT_WARN),
                         view=None,
                     )
                 except Exception:
@@ -335,7 +335,7 @@ async def search(ctx, *, query: str):
 @commands.guild_only()
 async def play(ctx, *, query: str):
     if not query.strip():
-        await ctx.send("❌ Give me a song name or URL to play.")
+        await ctx.send(f"{EMOJI['cross']} Give me a song name or URL to play.")
         return
     await _defer_if_slash(ctx)
     player = await ensure_voice(ctx)
@@ -346,7 +346,7 @@ async def play(ctx, *, query: str):
         result = await search_track(query)
 
     if result is None or (isinstance(result, wavelink.Playlist) and not result.tracks):
-        await ctx.send(f"❌ Couldn't find that: {query}")
+        await ctx.send(f"{EMOJI['cross']} Couldn't find that: {query}")
         return
 
     reply_embed = None
@@ -416,7 +416,7 @@ async def play(ctx, *, query: str):
             except Exception:
                 pass
         print(f"[Music] play() failed: {e}")
-        await ctx.send(f"❌ Something went wrong queueing that: {e}")
+        await ctx.send(f"{EMOJI['cross']} Something went wrong queueing that: {e}")
         return
     if reply_embed is not None:
         await ctx.send(embed=reply_embed)
@@ -428,7 +428,7 @@ async def play(ctx, *, query: str):
 @commands.guild_only()
 async def playnext(ctx, *, query: str):
     if not query.strip():
-        await ctx.send("❌ Give me a song name or URL to play next.")
+        await ctx.send(f"{EMOJI['cross']} Give me a song name or URL to play next.")
         return
     await _defer_if_slash(ctx)
     player = await ensure_voice(ctx)
@@ -438,7 +438,7 @@ async def playnext(ctx, *, query: str):
     async with ctx.typing():
         result = await search_track(query)
     if result is None or isinstance(result, wavelink.Playlist):
-        await ctx.send(f"❌ Couldn't find that: {query}")
+        await ctx.send(f"{EMOJI['cross']} Couldn't find that: {query}")
         return
 
     reply_embed = None
@@ -486,7 +486,7 @@ async def playnext(ctx, *, query: str):
             except Exception:
                 pass
         print(f"[Music] playnext() failed: {e}")
-        await ctx.send(f"❌ Something went wrong queueing that: {e}")
+        await ctx.send(f"{EMOJI['cross']} Something went wrong queueing that: {e}")
         return
     if reply_embed is not None:
         await ctx.send(embed=reply_embed)
@@ -525,7 +525,7 @@ async def _start_ambience(ctx_or_inter, preset_key: str):
     query, emoji, _desc = AMBIENCE_PRESETS[preset_key]
     result = await search_track(query)
     if result is None or isinstance(result, wavelink.Playlist):
-        await notify(f"❌ Couldn't find ambience for **{preset_key}**.")
+        await notify(f"{EMOJI['cross']} Couldn't find ambience for **{preset_key}**.")
         return
     result.extras = {"requester": f"{user.display_name} (ambience)"}
     try:
@@ -556,7 +556,7 @@ async def _start_ambience(ctx_or_inter, preset_key: str):
         except Exception:
             pass
         print(f"[Music] ambience() failed: {e!r}")
-        await notify(f"❌ Something went wrong starting ambience: {e}")
+        await notify(f"{EMOJI['cross']} Something went wrong starting ambience: {e}")
         return
     embed = discord.Embed(
         title=f"{emoji} {preset_key.title()} Ambience",

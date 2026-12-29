@@ -155,13 +155,52 @@ def active(found: dict) -> dict:
     return found["roman"] if found.get("mode") == "roman" and found.get("roman") else found
 
 
+def _norm_lyric_line(line: str) -> str:
+    return re.sub(r"\s+", " ", line.lower()).strip().rstrip(".,!?…;:")
+
+
+def _dedupe_synced_lines(synced: list[tuple[int, str]]) -> list[tuple[int, str]]:
+    """Collapse back-to-back identical lines (common duplicate LRCLIB timestamps/chorus spam)."""
+    out = []
+    prev_norm = None
+    for t, raw in synced:
+        line = (raw or "").strip()
+        if not line:
+            continue
+        norm = _norm_lyric_line(line)
+        if norm and norm == prev_norm:
+            continue
+        out.append((t, line))
+        prev_norm = norm
+    return out
+
+
+def _dedupe_plain_text(text: str) -> str:
+    """Collapse redundant back-to-back duplicate lines in plain lyrics while preserving stanzas."""
+    out, prev_norm = [], None
+    for raw in text.replace("\r\n", "\n").splitlines():
+        line = raw.strip()
+        if not line:
+            if out and out[-1] != "":
+                out.append("")
+            prev_norm = None
+            continue
+        norm = _norm_lyric_line(line)
+        if norm and norm == prev_norm:
+            continue
+        out.append(line)
+        prev_norm = norm
+    return "\n".join(out).strip()
+
+
 def build_snippet(lyrics: dict, position_ms: int) -> str:
-    """Cinema-grade Apple-Music focus depth around the active line:
+    """Clean Apple-Music focus depth around the active line (no duplicate consecutive lines):
     faded past (-#), immediate prev (**), active spotlight (### <pulse>),
-    optional smart couplet highlight (###), upcoming (**), faded future (-#)."""
-    synced = [(t, l) for t, l in lyrics["synced"] if l]
+    optional smart couplet (###), upcoming (**), faded future (-#)."""
+    synced = _dedupe_synced_lines(lyrics["synced"])
     if not synced:
-        lines = [l.strip() for l in lyrics["plain"].splitlines() if l.strip()][:8]
+        plain_clean = _dedupe_plain_text(lyrics["plain"])
+        lines = [l for l in plain_clean.splitlines() if l][:8]
         if not lines:
             return "*(No lyrics text available.)*"
         out = [f"**{lines[0]}**"]
@@ -172,8 +211,7 @@ def build_snippet(lyrics: dict, position_ms: int) -> str:
 
     # Before the first sung line starts
     if position_ms < synced[0][0]:
-        out = [f"### {EMOJI['note_float']} *Instrumental intro…*"]
-        out.append(f"**{synced[0][1]}**")
+        out = [f"### {EMOJI['note_float']} *Intro…*", f"**{synced[0][1]}**"]
         if len(synced) > 1:
             out.append(f"-# {synced[1][1]}")
         return "\n".join(out)
@@ -185,8 +223,8 @@ def build_snippet(lyrics: dict, position_ms: int) -> str:
         else:
             break
 
-    # Smart couplet: highlight the next line as ### too if it lands within 4.5s (chorus flow!)
-    couplet = idx + 1 < len(synced) and (synced[idx + 1][0] - synced[idx][0]) <= 4500
+    # Smart couplet: highlight next line only when it hits within 4s and is distinct.
+    couplet = idx + 1 < len(synced) and (synced[idx + 1][0] - synced[idx][0]) <= 4000
 
     out = []
     if idx >= 2:
@@ -208,8 +246,9 @@ def build_snippet(lyrics: dict, position_ms: int) -> str:
 
 
 def paginate(text: str, limit: int = PAGE_CHARS) -> list[str]:
+    text = _dedupe_plain_text(text)
     pages, cur = [], ""
-    for block in text.replace("\r\n", "\n").split("\n\n"):
+    for block in text.split("\n\n"):
         while len(block) > limit:
             if cur:
                 pages.append(cur.strip())
@@ -226,22 +265,23 @@ def paginate(text: str, limit: int = PAGE_CHARS) -> list[str]:
 
 
 def _lyrics_header_meta(shown_artist, duration_ms, position_ms, live):
-    rows = []
+    """Single compact metadata strip — no repetitive 'Artist:'/'Duration:'/'Progress:' labels."""
+    parts = []
     if shown_artist:
-        rows.append(f"> - {EMOJI['vinyl']} **Artist:** {shown_artist[:80]}")
-    if duration_ms:
-        rows.append(f"> - {EMOJI['clock']} **Duration:** `{format_duration(duration_ms)}`")
+        parts.append(shown_artist[:60])
     if live and duration_ms:
         pos_str = format_duration(position_ms) if position_ms else "0:00"
         bar = progress_bar(position_ms, duration_ms, size=10)
-        rows.append(f"> - {EMOJI['sparkle_anim']} **Progress:** `{bar}` `{pos_str}`")
-    return "\n".join(rows)
+        parts.append(f"`{bar}` `{pos_str} / {format_duration(duration_ms)}`")
+    elif duration_ms:
+        parts.append(f"`{format_duration(duration_ms)}`")
+    return f"-# {'  •  '.join(parts)}" if parts else ""
 
 
 def _compose_lyrics_body(lyrics: dict, shown_artist, duration_ms, position_ms, live) -> str:
     meta = _lyrics_header_meta(shown_artist, duration_ms, position_ms, live)
     snippet = build_snippet(lyrics, position_ms)
-    return (f"{meta}\n\n{snippet}" if meta else snippet)[:3000]
+    return (f"{snippet}\n\n{meta}" if meta else snippet)[:3000]
 
 
 class LyricsPager(LuffyPanel):
@@ -263,11 +303,10 @@ class LyricsPager(LuffyPanel):
 
     def embed(self):
         e = discord.Embed(
-            title=f"{EMOJI['note_float']} {self.title}"[:256],
             description=self.pages[self.i],
             color=self.color,
         )
-        e.set_author(name=f"{EMOJI['lyrics']} FULL LYRICS  •  PAGE {self.i + 1}/{len(self.pages)}")
+        e.set_author(name=f"{EMOJI['lyrics']} {self.title[:70]}  •  Page {self.i + 1}/{len(self.pages)}")
         return style_embed(e)
 
     async def _turn(self, interaction, step):
@@ -294,8 +333,7 @@ class LyricsPager(LuffyPanel):
 
 
 class FullLyricsView(LuffyPanel):
-    """Controls under the lyric card: Full Lyrics (private pager) and, for Indic-script songs, a
-    Romanized/Original toggle that also switches the live card. Uses safe control_by_name lookup."""
+    """Controls under the lyric card: Full Lyrics pager and optional Romanized/Original toggle."""
 
     def __init__(self, title, found, embed, player=None, track=None, live=False, shown_artist=None, duration_ms=None):
         super().__init__(timeout=3600)
@@ -315,15 +353,12 @@ class FullLyricsView(LuffyPanel):
             toggle_btn.label = f"Show {self.found['label']}" if self.found.get("mode") == "orig" else "Show original"
 
     def footer(self):
+        # Avoid repeating "Live synced" / "Lyrics ended" that are already in the header bar.
         bits = []
         if self.found.get("mode") == "roman":
-            bits.append(f"{self.found['label']} (romanized)")
-        if self.ended:
-            bits.append(f"{EMOJI['disabled']} Lyrics ended")
-        elif self.live:
-            bits.append(f"{EMOJI['recordbutton']} Live synced")
-        elif not self.found["synced"]:
-            bits.append("Unsynced lyrics")
+            bits.append(f"{self.found['label']}")
+        if not self.found["synced"] and not self.ended:
+            bits.append("Unsynced")
         return "  •  ".join(bits)
 
     def _apply_footer(self):
@@ -341,7 +376,7 @@ class FullLyricsView(LuffyPanel):
         except Exception as e:
             print(f"[Music] Failed to send lyrics pager: {e!r}")
             try:
-                await interaction.followup.send("❌ Couldn't open the full lyrics right now.", ephemeral=True)
+                await interaction.followup.send(f"{EMOJI['cross']} Couldn't open the full lyrics right now.", ephemeral=True)
             except Exception:
                 pass
             return
@@ -350,7 +385,7 @@ class FullLyricsView(LuffyPanel):
         except Exception:
             pass
 
-    @panel_button(label="Show original", emoji="🔤", style=discord.ButtonStyle.secondary)
+    @panel_button(label="Show original", emoji=EMOJI["globe"], style=discord.ButtonStyle.secondary)
     async def toggle(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not self.found.get("roman"):
             await interaction.response.send_message("This song has no romanized version.", ephemeral=True)
@@ -367,7 +402,7 @@ class FullLyricsView(LuffyPanel):
             await interaction.response.edit_message(embed=self.embed, view=self)
         except Exception:
             try:
-                await interaction.response.send_message("❌ Couldn't update the lyrics card.", ephemeral=True)
+                await interaction.response.send_message(f"{EMOJI['cross']} Couldn't update the lyrics card.", ephemeral=True)
             except Exception:
                 pass
 
@@ -391,7 +426,7 @@ def stop_live(guild_id: int):
 
 
 def start_live(guild_id, player, track, message, embed, lyrics_data, view):
-    """Re-renders the snippet + progress bar as the song plays. Keeps Full Lyrics usable after track end."""
+    """Re-renders the focus snippet + compact progress strip as the song plays."""
     stop_live(guild_id)
 
     async def _run():
@@ -424,7 +459,7 @@ def start_live(guild_id, player, track, message, embed, lyrics_data, view):
             view.ended = True
             view.live = False
             embed.color = ACCENT_MUTED
-            embed.set_author(name=f"{EMOJI['disabled']} LYRICS ENDED")
+            embed.set_author(name=f"{EMOJI['disabled']} Lyrics Ended  •  {view.title[:65]}")
             view._apply_footer()
             try:
                 await message.edit(embed=embed, view=view)
@@ -441,7 +476,7 @@ def start_live(guild_id, player, track, message, embed, lyrics_data, view):
     task.add_done_callback(_done)
 
 
-async def _send_lyrics(target, query: str = None, *, ephemeral: bool = False):
+async def _send_lyrics(target, query: str = None, *, ephemeral: bool = False, quiet_missing: bool = False):
     is_inter = isinstance(target, discord.Interaction)
     guild = target.guild
     player: LuffyPlayer = getattr(guild, "voice_client", None) if guild else None
@@ -460,7 +495,8 @@ async def _send_lyrics(target, query: str = None, *, ephemeral: bool = False):
         if not sep:
             artist, title = "", query
         if not title.strip():
-            await send_msg("❌ Give me a song name: `,lyrics <song>` or `,lyrics <artist - song>`.")
+            if not quiet_missing:
+                await send_msg(f"{EMOJI['cross']} Give me a song name: `,lyrics <song>` or `,lyrics <artist - song>`.")
             return
         candidates = [(artist.strip(), title.strip())]
         if artist and sep:
@@ -477,7 +513,8 @@ async def _send_lyrics(target, query: str = None, *, ephemeral: bool = False):
         shown_duration = track.length
         live_track = track
     else:
-        await send_msg("❌ Nothing is playing. Use `,lyrics <artist - song>` to look one up.")
+        if not quiet_missing:
+            await send_msg(f"{EMOJI['cross']} Nothing is playing. Use `,lyrics <artist - song>` to look one up.")
         return
 
     found = await fetch_lyrics(candidates, duration_s)
@@ -488,21 +525,22 @@ async def _send_lyrics(target, query: str = None, *, ephemeral: bool = False):
             print(f"[Music] lyric romanization failed: {e!r}")
             found["mode"] = "orig"
     if not found:
-        await send_msg(f"❌ Couldn't find lyrics for **{heading[:80]}**. Try `,lyrics <artist - song>`.")
+        if not quiet_missing:
+            await send_msg(f"{EMOJI['cross']} Couldn't find lyrics for **{heading[:80]}**. Try `,lyrics <artist - song>`.")
         return
 
     if live_track is not None:
         if player.current is not live_track:
-            await send_msg("⏭️ The song changed while I was looking that up — try again.")
+            if not quiet_missing:
+                await send_msg(f"{EMOJI['arrowright']} The song changed while I was looking that up — try again.")
             return
         position_ms = player.position
 
     is_live = live_track is not None and bool(found["synced"]) and not ephemeral
     accent = discord.Color.from_rgb(*get_track_accent_rgb(live_track)) if live_track else ACCENT_LYRICS
-    embed = discord.Embed(title=f"{EMOJI['note_float']} {heading}"[:256], color=accent)
-    embed.set_author(
-        name=f"{EMOJI['musicplayer']} LIVE SYNCED LYRICS" if is_live else f"{EMOJI['lyrics']} LYRICS"
-    )
+    header_prefix = f"{EMOJI['mic']} Live Lyrics" if is_live else f"{EMOJI['lyrics']} Lyrics"
+    embed = discord.Embed(color=accent)
+    embed.set_author(name=f"{header_prefix}  •  {heading[:68]}")
     embed.description = _compose_lyrics_body(
         active(found), shown_artist, shown_duration, position_ms, is_live
     )
@@ -524,6 +562,24 @@ async def _send_lyrics(target, query: str = None, *, ephemeral: bool = False):
     view.message = msg
     if is_live and msg is not None:
         start_live(guild.id, player, live_track, msg, embed, found, view)
+
+
+async def send_auto_lyrics(player: LuffyPlayer, track):
+    """Silently post live synced lyrics when Auto Lyrics is toggled ON in Studio Deck."""
+    home = getattr(player, "home", None)
+    if home is None or track is None or getattr(track, "is_stream", False):
+        return
+    if getattr(player, "current", None) is not track:
+        return
+    try:
+        # Small pause so Now Playing posts cleanly right above the live lyrics card.
+        await asyncio.sleep(1.0)
+        if getattr(player, "current", None) is not track:
+            return
+        target = type("_AutoCtx", (), {"guild": player.guild, "send": home.send})()
+        await _send_lyrics(target, query=None, ephemeral=False, quiet_missing=True)
+    except Exception as e:
+        print(f"[Music] auto lyrics failed: {e!r}")
 
 
 async def send_lyrics_for_interaction(interaction: discord.Interaction):
