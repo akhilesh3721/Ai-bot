@@ -91,6 +91,18 @@ EMOJI = {
     "note_float": "🎶",
     "lyric_pulse": "▸",
     "sparkle_anim": "✨",
+    "check": "✅",
+    "cross": "✖️",
+    "arrow_left": "⬅️",
+    "arrow_right": "➡️",
+    "volume_down": "🔉",
+    "trash": "🗑️",
+    "note": "📝",
+    "timeout": "⏰",
+    "fairplay": "⚖️",
+    "fire_anim": "🔥",
+    "warn_anim": "⚠️",
+    "refresh_anim": "🔄",
 }
 
 CHANNELS_FILE = "allowed_channels.json"

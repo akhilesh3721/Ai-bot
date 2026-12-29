@@ -169,11 +169,11 @@ class PlaylistPager(LuffyPanel):
         self._sync()
         await interaction.response.edit_message(embed=embed, view=self)
 
-    @panel_button(label="Prev", emoji="⬅️", style=discord.ButtonStyle.secondary, row=0)
+    @panel_button(label="Prev", emoji=EMOJI["arrow_left"], style=discord.ButtonStyle.secondary, row=0)
     async def prev_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self._goto(interaction, max(1, self.page - 1))
 
-    @panel_button(label="Next", emoji="➡️", style=discord.ButtonStyle.secondary, row=0)
+    @panel_button(label="Next", emoji=EMOJI["arrow_right"], style=discord.ButtonStyle.secondary, row=0)
     async def next_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self._goto(interaction, min(self.total_pages, self.page + 1))
 

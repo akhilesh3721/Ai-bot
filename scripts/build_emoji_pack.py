@@ -550,6 +550,96 @@ def icon_key():
     return img
 
 
+def icon_check():
+    img = badge_base(EMERALD_HI, mix(EMERALD, (10, 95, 45), 0.25), pad=52, radius=204)
+    d = ImageDraw.Draw(img)
+    round_line(d, [(164, 266), (232, 336), (356, 192)], 48, WHITE)
+    return img
+
+
+def icon_cross():
+    img = new_canvas()
+    d = ImageDraw.Draw(img)
+    round_line(d, [(136, 136), (376, 376)], 56, (*CRIMSON_HI, 255))
+    round_line(d, [(376, 136), (136, 376)], 56, (*CRIMSON, 255))
+    return img
+
+
+def icon_arrow_left():
+    img = new_canvas()
+    d = ImageDraw.Draw(img)
+    round_line(d, [(326, 108), (178, 256), (326, 404)], 56, WHITE)
+    return img
+
+
+def icon_arrow_right():
+    return icon_arrow_left().transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+
+
+def icon_volume_down():
+    img = new_canvas()
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle([74, 188, 168, 324], radius=24, fill=WHITE)
+    d.polygon(rounded_polygon([(132, 192), (262, 98), (262, 414), (132, 320)], corner_r=22), fill=WHITE)
+    _round_arc(d, 248, 256, 98, -46, 46, 36, WHITE)
+    return img
+
+
+def icon_trash():
+    img = new_canvas()
+    d = ImageDraw.Draw(img)
+    # Lid + handle
+    round_line(d, [(196, 98), (316, 98)], 32, (*CRIMSON_HI, 255))
+    round_line(d, [(102, 146), (410, 146)], 36, (*CRIMSON_HI, 255))
+    # Can body
+    body_pts = [(134, 184), (378, 184), (350, 428), (162, 428)]
+    d.polygon(rounded_polygon(body_pts, corner_r=28), fill=WHITE)
+    # Subtle cut ribs
+    for x in (208, 256, 304):
+        round_line(d, [(x, 242), (x, 368)], 22, (*OBSIDIAN, 255))
+    return img
+
+
+def icon_note():
+    img = new_canvas()
+    mask = Image.new("L", (S, S), 0)
+    ImageDraw.Draw(mask).rounded_rectangle([96, 60, 416, 452], radius=52, fill=255)
+    img.alpha_composite(apply_gradient_mask(mask, SKY_HI, mix(SKY, VIOLET, 0.35)))
+    d = ImageDraw.Draw(img)
+    round_line(d, [(164, 164), (348, 164)], 30, WHITE)
+    round_line(d, [(164, 248), (348, 248)], 30, WHITE)
+    round_line(d, [(164, 332), (282, 332)], 30, WHITE)
+    return img
+
+
+def icon_timeout():
+    img = badge_base(AMBER_HI, mix(AMBER, (190, 75, 0), 0.28), pad=52, radius=118)
+    d = ImageDraw.Draw(img)
+    # Hourglass bars + bulbs
+    round_line(d, [(166, 134), (346, 134)], 32, WHITE)
+    round_line(d, [(166, 378), (346, 378)], 32, WHITE)
+    d.polygon(rounded_polygon([(180, 146), (332, 146), (256, 258)], corner_r=14), fill=WHITE)
+    d.polygon(rounded_polygon([(256, 254), (332, 366), (180, 366)], corner_r=14), fill=WHITE)
+    d.polygon([(216, 356), (296, 356), (256, 294)], fill=(*AMBER, 255))
+    return img
+
+
+def icon_fairplay():
+    img = new_canvas()
+    d = ImageDraw.Draw(img)
+    # Stand + beam
+    round_line(d, [(256, 86), (256, 412)], 32, WHITE)
+    round_line(d, [(172, 416), (340, 416)], 36, WHITE)
+    round_line(d, [(96, 152), (416, 152)], 30, (*VIOLET_HI, 255))
+    # Left & right pans
+    for cx in (122, 390):
+        d.line([(cx, 152), (cx - 56, 280)], fill=(255, 255, 255, 210), width=16)
+        d.line([(cx, 152), (cx + 56, 280)], fill=(255, 255, 255, 210), width=16)
+        d.chord([cx - 64, 240, cx + 64, 342], 0, 180, fill=(*EMERALD_HI, 255))
+    d.ellipse([226, 72, 286, 132], fill=(*GOLD_HI, 255))
+    return img
+
+
 STATIC_BUILDERS = {
     "ml_play": icon_play,
     "ml_pause": icon_pause,
@@ -562,6 +652,7 @@ STATIC_BUILDERS = {
     "ml_shuffle": icon_shuffle,
     "ml_autoplay": icon_autoplay,
     "ml_volume_up": icon_volume_up,
+    "ml_volume_down": icon_volume_down,
     "ml_volume_mute": icon_volume_mute,
     "ml_queue": icon_queue,
     "ml_lyrics": icon_lyrics,
@@ -582,6 +673,14 @@ STATIC_BUILDERS = {
     "ml_lock": icon_lock,
     "ml_unlock": icon_unlock,
     "ml_key": icon_key,
+    "ml_check": icon_check,
+    "ml_cross": icon_cross,
+    "ml_arrow_left": icon_arrow_left,
+    "ml_arrow_right": icon_arrow_right,
+    "ml_trash": icon_trash,
+    "ml_note": icon_note,
+    "ml_timeout": icon_timeout,
+    "ml_fairplay": icon_fairplay,
 }
 
 
@@ -775,6 +874,79 @@ def anim_sparkle_anim():
     return frames, 75
 
 
+def anim_fire_anim():
+    """Smooth flickering Inferno -> Gold flame for Cook Mode & hype moments."""
+    frames = []
+    n_frames = 12
+    for f in range(n_frames):
+        theta = (f / n_frames) * math.tau
+        sway = int(18 * math.sin(theta))
+        lift = int(20 * math.cos(theta * 2))
+        mask_outer = Image.new("L", (S, S), 0)
+        d = ImageDraw.Draw(mask_outer)
+        d.ellipse([116, 200, 396, 456], fill=255)
+        d.polygon([(124, 300), (256 + sway, 58 + lift), (388, 300)], fill=255)
+        d.polygon([(140, 260), (192 + sway // 2, 134 - lift // 2), (256, 260)], fill=255)
+        d.polygon([(256, 260), (324 - sway // 2, 152 + lift // 2), (376, 260)], fill=255)
+        flame = apply_gradient_mask(mask_outer, GOLD_HI, (255, 72, 24))
+        # Inner bright core
+        core_mask = Image.new("L", (S, S), 0)
+        cd = ImageDraw.Draw(core_mask)
+        cd.ellipse([178, 286, 334, 434], fill=255)
+        cd.polygon([(186, 340), (256 - sway // 2, 198 + lift), (326, 340)], fill=255)
+        core = apply_gradient_mask(core_mask, (255, 250, 210), GOLD_HI)
+        flame.alpha_composite(core)
+        frames.append(flame)
+    return frames, 75
+
+
+def anim_warn_anim():
+    """Pulsing Amber warning triangle for moderation warns & node alerts."""
+    frames = []
+    n_frames = 12
+    tri = rounded_polygon([(256, 72), (452, 424), (60, 424)], corner_r=36)
+    for f in range(n_frames):
+        theta = (f / n_frames) * math.tau
+        pulse = 0.5 + 0.5 * math.sin(theta)
+        c_top = mix(AMBER_HI, (255, 240, 150), pulse * 0.55)
+        c_bot = mix(AMBER, CRIMSON, pulse * 0.25)
+        mask = Image.new("L", (S, S), 0)
+        ImageDraw.Draw(mask).polygon(tri, fill=255)
+        img = apply_gradient_mask(mask, c_top, c_bot)
+        d = ImageDraw.Draw(img)
+        round_line(d, [(256, 192), (256, 304)], 42, (*OBSIDIAN, 255))
+        d.ellipse([231, 344, 281, 394], fill=(*OBSIDIAN, 255))
+        frames.append(img)
+    return frames, 80
+
+
+def anim_refresh_anim():
+    """Smooth rotating Sky -> White circular refresh arrows."""
+    frames = []
+    n_frames = 12
+    for f in range(n_frames):
+        ang = (f / n_frames) * 360.0
+        img = new_canvas()
+        d = ImageDraw.Draw(img)
+        r = 148
+        # Two opposing arcs with clean arrow heads
+        for offset, col in ((0, SKY_HI), (180, WHITE)):
+            a0 = ang + offset
+            a1 = a0 + 124
+            _round_arc(d, C, C, r, a0, a1, 38, (*col[:3], 255))
+            rad = math.radians(a1)
+            tx = C + math.cos(rad) * r
+            ty = C + math.sin(rad) * r
+            # Tangent arrow pointing clockwise
+            t_ang = rad + math.pi / 2
+            p_tip = (tx + math.cos(t_ang) * 44, ty + math.sin(t_ang) * 44)
+            p_out = (tx + math.cos(rad) * 44 - math.cos(t_ang) * 24, ty + math.sin(rad) * 44 - math.sin(t_ang) * 24)
+            p_in = (tx - math.cos(rad) * 44 - math.cos(t_ang) * 24, ty - math.sin(rad) * 44 - math.sin(t_ang) * 24)
+            d.polygon([p_tip, p_out, p_in], fill=(*col[:3], 255))
+        frames.append(img)
+    return frames, 70
+
+
 ANIM_BUILDERS = {
     "ml_equalizer": anim_equalizer,
     "ml_vinyl_spin": anim_vinyl_spin,
@@ -783,6 +955,9 @@ ANIM_BUILDERS = {
     "ml_note_float": anim_note_float,
     "ml_lyric_pulse": anim_lyric_pulse,
     "ml_sparkle_anim": anim_sparkle_anim,
+    "ml_fire_anim": anim_fire_anim,
+    "ml_warn_anim": anim_warn_anim,
+    "ml_refresh_anim": anim_refresh_anim,
 }
 
 

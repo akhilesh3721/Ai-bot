@@ -170,7 +170,8 @@ class TicTacToeView(LuffyPanel):
         self._forfeit_btn.callback = self.forfeit
         self.add_item(self._forfeit_btn)
 
-        self._rematch_btn = discord.ui.Button(label="Rematch", emoji="🔄", style=discord.ButtonStyle.success, row=3, disabled=True)
+        from .config import EMOJI
+        self._rematch_btn = discord.ui.Button(label="Rematch", emoji=EMOJI["refresh_anim"], style=discord.ButtonStyle.success, row=3, disabled=True)
         self._rematch_btn.callback = self.rematch
         self.add_item(self._rematch_btn)
 

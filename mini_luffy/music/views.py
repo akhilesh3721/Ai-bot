@@ -314,7 +314,7 @@ class FullMusicControlsView(LuffyPanel):
     async def vol_mute(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self._set_vol(interaction, 0)
 
-    @panel_button(label="-10%", emoji="🔉", style=discord.ButtonStyle.secondary, row=1)
+    @panel_button(label="-10%", emoji=EMOJI["volume_down"], style=discord.ButtonStyle.secondary, row=1)
     async def vol_down(self, interaction: discord.Interaction, button: discord.ui.Button):
         player = self._player(interaction)
         await self._set_vol(interaction, (int(player.volume or 0) - 10) if player else 50)
@@ -345,7 +345,7 @@ class FullMusicControlsView(LuffyPanel):
         await refresh_now_playing(player)
 
     # Row 2: Modes & Queue
-    @panel_button(label="Fairplay", emoji="⚖️", style=discord.ButtonStyle.secondary, row=2)
+    @panel_button(label="Fairplay", emoji=EMOJI["fairplay"], style=discord.ButtonStyle.secondary, row=2)
     async def toggle_fairplay(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not await self._dj_ok(interaction):
             return
@@ -371,7 +371,7 @@ class FullMusicControlsView(LuffyPanel):
         if player and player.current:
             await refresh_now_playing(player)
 
-    @panel_button(label="Clear Up", emoji="🧹", style=discord.ButtonStyle.secondary, row=2)
+    @panel_button(label="Clear Up", emoji=EMOJI["trash"], style=discord.ButtonStyle.secondary, row=2)
     async def clear_upcoming_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not await self._dj_ok(interaction):
             return
@@ -432,7 +432,7 @@ class FullMusicControlsView(LuffyPanel):
         }
         await interaction.response.send_message(messages[status], ephemeral=True)
 
-    @panel_button(label="Refresh", emoji="🔄", style=discord.ButtonStyle.secondary, row=3)
+    @panel_button(label="Refresh", emoji=EMOJI["refresh_anim"], style=discord.ButtonStyle.secondary, row=3)
     async def refresh_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         player = self._player(interaction)
         await interaction.response.edit_message(embed=_build_studio_embed(self.guild_id, player), view=self)
@@ -834,19 +834,19 @@ class QueueView(LuffyPanel):
     async def home_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self._goto(interaction, 1)
 
-    @panel_button(emoji="⬅️", style=discord.ButtonStyle.secondary, row=0)
+    @panel_button(emoji=EMOJI["arrow_left"], style=discord.ButtonStyle.secondary, row=0)
     async def prev_page_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self._goto(interaction, max(1, self.page - 1))
 
-    @panel_button(emoji=EMOJI["arrowright"], style=discord.ButtonStyle.secondary, row=0)
+    @panel_button(emoji=EMOJI["arrow_right"], style=discord.ButtonStyle.secondary, row=0)
     async def next_page_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self._goto(interaction, min(self.total_pages, self.page + 1))
 
-    @panel_button(emoji="⏭️", style=discord.ButtonStyle.secondary, row=0)
+    @panel_button(emoji=EMOJI["arrowright"], style=discord.ButtonStyle.secondary, row=0)
     async def last_page_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self._goto(interaction, self.total_pages)
 
-    @panel_button(emoji="✖️", style=discord.ButtonStyle.danger, row=0)
+    @panel_button(emoji=EMOJI["cross"], style=discord.ButtonStyle.danger, row=0)
     async def close_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         msg = getattr(interaction, "message", None) or getattr(self, "message", None)
         try:
@@ -860,7 +860,7 @@ class QueueView(LuffyPanel):
                 pass
         self.stop()
 
-    @panel_button(label="Shuffle", emoji="🔀", style=discord.ButtonStyle.secondary, row=1)
+    @panel_button(label="Shuffle", emoji=EMOJI["shuffle"], style=discord.ButtonStyle.secondary, row=1)
     async def shuffle_q_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not has_dj_permission(interaction.user):
             await interaction.response.send_message("❌ You need the DJ role (or Manage Server) to shuffle.", ephemeral=True)
@@ -873,7 +873,7 @@ class QueueView(LuffyPanel):
         await self._goto(interaction, 1)
         await refresh_now_playing(self.player)
 
-    @panel_button(label="Clear Up", emoji="🧹", style=discord.ButtonStyle.secondary, row=1)
+    @panel_button(label="Clear Up", emoji=EMOJI["trash"], style=discord.ButtonStyle.secondary, row=1)
     async def clear_q_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not has_dj_permission(interaction.user):
             await interaction.response.send_message("❌ You need the DJ role (or Manage Server) to clear the queue.", ephemeral=True)
@@ -884,6 +884,6 @@ class QueueView(LuffyPanel):
         await self._goto(interaction, 1)
         await refresh_now_playing(self.player)
 
-    @panel_button(label="Refresh", emoji="🔄", style=discord.ButtonStyle.secondary, row=1)
+    @panel_button(label="Refresh", emoji=EMOJI["refresh_anim"], style=discord.ButtonStyle.secondary, row=1)
     async def refresh_q_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self._goto(interaction, self.page)

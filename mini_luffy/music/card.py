@@ -681,7 +681,7 @@ def build_now_playing_embeds(player: LuffyPlayer, track, *, ended=False, ended_l
     if persistent_247.get(gid):
         chips.append(f"{EMOJI['recordbutton']} **24/7**")
     if fairplay_enabled.get(gid):
-        chips.append("⚖️ **Fair**")
+        chips.append(f"{EMOJI['fairplay']} **Fair**")
     if effect:
         chips.append(f"{EMOJI['settings']} **{effect.title()}**")
     if speed and speed != 1.0:

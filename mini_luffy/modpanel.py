@@ -157,21 +157,21 @@ class ModerationPanelView(LuffyPanel):
             return False
         return True
 
-    @panel_button(label="Warn", emoji="⚠️", style=discord.ButtonStyle.secondary, row=0)
+    @panel_button(label="Warn", emoji=EMOJI["warn_anim"], style=discord.ButtonStyle.secondary, row=0)
     async def warn_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not has_mod_permission(interaction.user, ["manage_messages"]):
             await interaction.response.send_message("❌ You need Manage Messages to warn members.", ephemeral=True)
             return
         await interaction.response.send_modal(ModerationReasonModal(self, "Warn"))
 
-    @panel_button(label="Note", emoji="📝", style=discord.ButtonStyle.secondary, row=0)
+    @panel_button(label="Note", emoji=EMOJI["note"], style=discord.ButtonStyle.secondary, row=0)
     async def note_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not has_mod_permission(interaction.user, ["manage_messages"]):
             await interaction.response.send_message("❌ You need Manage Messages to add notes.", ephemeral=True)
             return
         await interaction.response.send_modal(ModerationReasonModal(self, "Note"))
 
-    @panel_button(label="Timeout 10m", emoji="⏰", style=discord.ButtonStyle.primary, row=0)
+    @panel_button(label="Timeout 10m", emoji=EMOJI["timeout"], style=discord.ButtonStyle.primary, row=0)
     async def timeout_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not has_mod_permission(interaction.user, ["moderate_members"]):
             await interaction.response.send_message("❌ You need Timeout Members to use this action.", ephemeral=True)
@@ -191,7 +191,7 @@ class ModerationPanelView(LuffyPanel):
         except Exception:
             pass
 
-    @panel_button(label="Refresh", emoji="🔄", style=discord.ButtonStyle.secondary, row=1)
+    @panel_button(label="Refresh", emoji=EMOJI["refresh_anim"], style=discord.ButtonStyle.secondary, row=1)
     async def refresh_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         target = self.target(interaction.guild)
         if target is None:
@@ -199,7 +199,7 @@ class ModerationPanelView(LuffyPanel):
             return
         await interaction.response.edit_message(embed=build_moderation_panel_embed(interaction.guild, target), view=self)
 
-    @panel_button(label="Close", emoji="✖️", style=discord.ButtonStyle.danger, row=1)
+    @panel_button(label="Close", emoji=EMOJI["cross"], style=discord.ButtonStyle.danger, row=1)
     async def close_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         for child in self.controls:
             child.disabled = True

@@ -16,15 +16,15 @@ MOD_PERMS = ["manage_messages", "moderate_members", "kick_members", "ban_members
 
 # type -> (emoji, title, colour). One table so cards, logs and history all agree.
 CASE_STYLES = {
-    "warn":    ("⚠️", "Warn", discord.Color.gold()),
-    "timeout": ("⏰", "Timeout", discord.Color.orange()),
-    "unmute":  ("🔊", "Timeout Removed", discord.Color.green()),
+    "warn":    (EMOJI["warn_anim"], "Warn", discord.Color.gold()),
+    "timeout": (EMOJI["timeout"], "Timeout", discord.Color.orange()),
+    "unmute":  (EMOJI["volumeup"], "Timeout Removed", discord.Color.green()),
     "kick":    (EMOJI["kick"], "Kick", discord.Color.red()),
     "ban":     (EMOJI["banuser"], "Ban", discord.Color.dark_red()),
     "unban":   (EMOJI["unlock"], "Unban", discord.Color.green()),
-    "softban": ("🧹", "Softban", discord.Color.dark_orange()),
-    "note":    ("📝", "Note", discord.Color.light_grey()),
-    "unwarn":  ("♻️", "Warning Removed", discord.Color.green()),
+    "softban": (EMOJI["trash"], "Softban", discord.Color.dark_orange()),
+    "note":    (EMOJI["note"], "Note", discord.Color.light_grey()),
+    "unwarn":  (EMOJI["check"], "Warning Removed", discord.Color.green()),
 }
 
 def case_style(case_type):
@@ -253,7 +253,7 @@ class CasesPager(LuffyPanel):
 
     def embed(self):
         records = self._records()
-        title = "⚠️ Warning History" if self.warnings_only else f"{EMOJI['adminpanel']} Moderation History"
+        title = f"{EMOJI['warn_anim']} Warning History" if self.warnings_only else f"{EMOJI['adminpanel']} Moderation History"
         active = active_warning_count(self.guild.id, self.member.id)
         embed = discord.Embed(
             title=f"{title} • {self.member.display_name}"[:256],
@@ -298,23 +298,23 @@ class CasesPager(LuffyPanel):
         self._sync()
         await interaction.response.edit_message(embed=self.embed(), view=self)
 
-    @panel_button(label="Prev", emoji="⬅️", style=discord.ButtonStyle.secondary, row=0)
+    @panel_button(label="Prev", emoji=EMOJI["arrow_left"], style=discord.ButtonStyle.secondary, row=0)
     async def prev(self, interaction: discord.Interaction, button: discord.ui.Button):
         self.page -= 1
         await self._refresh(interaction)
 
-    @panel_button(label="Next", emoji="➡️", style=discord.ButtonStyle.secondary, row=0)
+    @panel_button(label="Next", emoji=EMOJI["arrow_right"], style=discord.ButtonStyle.secondary, row=0)
     async def next(self, interaction: discord.Interaction, button: discord.ui.Button):
         self.page += 1
         await self._refresh(interaction)
 
-    @panel_button(label="Warnings only", emoji="⚠️", style=discord.ButtonStyle.primary, row=0)
+    @panel_button(label="Warnings only", emoji=EMOJI["warn_anim"], style=discord.ButtonStyle.primary, row=0)
     async def toggle(self, interaction: discord.Interaction, button: discord.ui.Button):
         self.warnings_only = not self.warnings_only
         self.page = 0
         await self._refresh(interaction)
 
-    @panel_button(label="Close", emoji="✖️", style=discord.ButtonStyle.danger, row=0)
+    @panel_button(label="Close", emoji=EMOJI["cross"], style=discord.ButtonStyle.danger, row=0)
     async def close(self, interaction: discord.Interaction, button: discord.ui.Button):
         for child in self.controls:
             child.disabled = True

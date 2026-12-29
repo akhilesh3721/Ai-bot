@@ -1,7 +1,7 @@
 import discord
 import re
 
-from .config import DEFAULT_PREFIX, EMOJI
+from .config import DEFAULT_PREFIX, EMOJI, OWNER_ID
 from .core import bot
 from .embeds import ACCENT_BRAND, ACCENT_GOLD, ACCENT_MUSIC, ACCENT_DANGER
 from .storage import get_guild_prefix
@@ -206,11 +206,19 @@ def _command_names(cmd):
     return names
 
 
-def find_command_help(query):
+def _visible_categories(is_owner=False):
+    if is_owner:
+        return HELP_CATEGORIES
+    return {k: v for k, v in HELP_CATEGORIES.items() if k != "owner"}
+
+
+def find_command_help(query, include_owner=False):
     query = query.strip().lstrip(",!/.").lower().split()[0] if query and query.strip() else ""
     if not query:
         return None
     for key, cmd, desc in _iter_all_commands():
+        if key == "owner" and not include_owner:
+            continue
         names = _command_names(cmd)
         aliases = [a.lower() for a in re.findall(r",(\w+)", cmd)]
         if query in names or query in aliases:
@@ -270,16 +278,17 @@ def _chips(cmds):
     return " ".join(out)
 
 
-def build_help_home_embed(prefix=DEFAULT_PREFIX):
-    total_cmds = sum(_category_command_count(data) for data in HELP_CATEGORIES.values())
+def build_help_home_embed(prefix=DEFAULT_PREFIX, is_owner=False):
+    categories = _visible_categories(is_owner=is_owner)
+    total_cmds = sum(_category_command_count(data) for data in categories.values())
     cat_lines = [
         f"{data['emoji']} **{data['label']}** (`{_category_command_count(data)}`) — {data['short']}"
-        for data in HELP_CATEGORIES.values()
+        for data in categories.values()
     ]
     embed = discord.Embed(
         title=f"{EMOJI['help']} Command Hub",
         description=(
-            f"Browse **{total_cmds}** commands across **{len(HELP_CATEGORIES)}** modules using the dropdown below.\n"
+            f"Browse **{total_cmds}** commands across **{len(categories)}** modules using the dropdown below.\n"
             f"Server prefix: `{prefix}`  •  Slash commands: `/`"
         ),
         color=ACCENT_BRAND,
@@ -329,8 +338,9 @@ def build_command_detail_embed(key, cmd, desc, prefix=DEFAULT_PREFIX):
 
 
 class HelpSelect(discord.ui.Select):
-    def __init__(self, prefix=DEFAULT_PREFIX):
+    def __init__(self, prefix=DEFAULT_PREFIX, is_owner=False):
         self.prefix = prefix
+        categories = _visible_categories(is_owner=is_owner)
         options = [
             discord.SelectOption(
                 label=data["label"],
@@ -338,21 +348,25 @@ class HelpSelect(discord.ui.Select):
                 description=f"{_category_command_count(data)} cmds • {data['short']}"[:100],
                 emoji=data["emoji"],
             )
-            for key, data in HELP_CATEGORIES.items()
+            for key, data in categories.items()
         ]
         super().__init__(placeholder="Explore a command category...", options=options, row=0)
 
     async def callback(self, interaction: discord.Interaction):
-        embed = build_help_category_embed(self.values[0], self.prefix)
+        chosen = self.values[0]
+        if chosen == "owner" and interaction.user.id != OWNER_ID:
+            await interaction.response.send_message("❌ This category is restricted to the bot owner.", ephemeral=True)
+            return
+        embed = build_help_category_embed(chosen, self.prefix)
         await interaction.response.send_message(embed=embed, ephemeral=True)
 
 
 class HelpView(LuffyPanel):
-    def __init__(self, prefix=DEFAULT_PREFIX):
+    def __init__(self, prefix=DEFAULT_PREFIX, is_owner=False):
         super().__init__(timeout=300)
         self.prefix = prefix
         self.message = None
-        self.add_item(HelpSelect(prefix))
+        self.add_item(HelpSelect(prefix, is_owner=is_owner))
         url = _invite_url()
         if url:
             self.add_item(discord.ui.Button(label="Invite Mini Luffy", emoji="↗️", url=url, row=1))
@@ -371,14 +385,15 @@ class HelpView(LuffyPanel):
 @bot.command()
 async def help(ctx, *, query: str = None):
     prefix = get_guild_prefix(ctx.message)
+    is_owner = getattr(ctx.author, "id", None) == OWNER_ID
     if query:
-        found = find_command_help(query)
+        found = find_command_help(query, include_owner=is_owner)
         if found:
             key, cmd, desc = found
             await ctx.send(embed=build_command_detail_embed(key, cmd, desc, prefix))
             return
         await ctx.send(f"❌ No command matching `{str(query)[:100]}`. Run `{prefix}help` to browse everything.")
         return
-    view = HelpView(prefix)
-    msg = await ctx.send(embed=build_help_home_embed(prefix), view=view)
+    view = HelpView(prefix, is_owner=is_owner)
+    msg = await ctx.send(embed=build_help_home_embed(prefix, is_owner=is_owner), view=view)
     view.message = msg

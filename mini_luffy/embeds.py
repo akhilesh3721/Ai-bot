@@ -143,19 +143,20 @@ def text_embed(content, color=None):
     if len(content) > 4096:
         content = content[:4093] + "..."
     if color is None:
-        danger_prefixes = ("❌", "🚫", "🛑", "⛔") + _custom_emoji_tuple("disabled", "banuser", "kick")
-        success_prefixes = ("✅", "➕", "📬", "🎉", "🔓", "♻️") + _custom_emoji_tuple("unlock")
-        warn_prefixes = ("⏰", "⚠️", "⌛", "⏳", "🔒") + _custom_emoji_tuple("lockx", "permission", "loading")
+        danger_prefixes = ("❌", "🚫", "🛑", "⛔") + _custom_emoji_tuple("disabled", "banuser", "kick", "cross", "trash")
+        success_prefixes = ("✅", "➕", "📬", "🎉", "🔓", "♻️") + _custom_emoji_tuple("unlock", "check")
+        warn_prefixes = ("⏰", "⚠️", "⌛", "⏳", "🔒") + _custom_emoji_tuple("lockx", "permission", "loading", "warn_anim", "timeout")
         music_prefixes = (
             "▶️", "🎵", "🎶", "🎧", "⏮️", "⏭️", "⏯️", "⏸️", "🔁", "🔀",
             "♾️", "🔊", "🔉", "⏩", "⏪", "⏫", "📻", "🎚️", "🎛️",
         ) + _custom_emoji_tuple(
             "playbuttton", "pause", "prev", "rew", "fwd", "loop", "shuffle",
-            "autoplay", "volume_mute", "musicplayer", "vinyl", "recordbutton",
-            "volumeup", "openeddooraperture", "note_float", "lyric_pulse",
+            "autoplay", "volume_mute", "volume_down", "musicplayer", "vinyl", "recordbutton",
+            "volumeup", "openeddooraperture", "note_float", "lyric_pulse", "fairplay",
         )
         info_prefixes = ("🔎", "🔍", "ℹ️", "📋", "📝", "🧠", "🧹") + _custom_emoji_tuple(
             "help", "robot", "settings", "openfolder", "clock", "queue", "lyrics", "search",
+            "note", "refresh_anim", "arrow_left", "arrow_right",
         )
         if content.startswith(danger_prefixes):
             color = ACCENT_DANGER
@@ -167,7 +168,7 @@ def text_embed(content, color=None):
             color = ACCENT_MUSIC
         elif content.startswith(info_prefixes):
             color = ACCENT_INFO
-        elif content.startswith(("🔥",)):
+        elif content.startswith(("🔥",) + _custom_emoji_tuple("fire_anim")):
             color = ACCENT_COOK
         elif content.startswith(("🌿",)):
             color = ACCENT_CHILL

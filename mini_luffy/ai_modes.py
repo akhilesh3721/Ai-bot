@@ -11,7 +11,7 @@ from .storage import ai_modes, get_guild_prefix, mode_key, save_ai_modes
 # --- AI MODES COMMANDS ---
 MODE_META = {
     "cook": (
-        "🔥 Cook Mode: ON",
+        f"{EMOJI['fire_anim']} Cook Mode: ON",
         "Roasting + total chaos engaged. Mention or reply to me and I will cook you.\n"
         "Switch back with `{p}normal`, or cool off with `{p}chill`.",
         ACCENT_COOK,

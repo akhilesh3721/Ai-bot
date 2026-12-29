@@ -68,6 +68,18 @@ CONFIG_KEY_MAP = {
     "note_float": "ml_note_float",
     "lyric_pulse": "ml_lyric_pulse",
     "sparkle_anim": "ml_sparkle_anim",
+    "check": "ml_check",
+    "cross": "ml_cross",
+    "arrow_left": "ml_arrow_left",
+    "arrow_right": "ml_arrow_right",
+    "volume_down": "ml_volume_down",
+    "trash": "ml_trash",
+    "note": "ml_note",
+    "timeout": "ml_timeout",
+    "fairplay": "ml_fairplay",
+    "fire_anim": "ml_fire_anim",
+    "warn_anim": "ml_warn_anim",
+    "refresh_anim": "ml_refresh_anim",
 }
 
 

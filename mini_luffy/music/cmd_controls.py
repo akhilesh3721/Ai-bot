@@ -372,12 +372,12 @@ async def musicstatus(ctx):
             if isinstance(ping_ms, (int, float)) and ping_ms >= 0:
                 parts.append(f"Ping `{int(ping_ms)}ms`")
             if snap["cpu_pct"] is not None:
-                warn = " ⚠️" if snap["cpu_pct"] >= 75 else ""
+                warn = f" {EMOJI['warn_anim']}" if snap["cpu_pct"] >= 75 else ""
                 parts.append(f"CPU `{snap['cpu_pct']}%`{warn}")
             if snap["playing"] is not None:
                 parts.append(f"Playing `{snap['playing']}`")
             if snap["frame_deficit"]:
-                parts.append(f"Deficit `{snap['frame_deficit']}` ⚠️")
+                parts.append(f"Deficit `{snap['frame_deficit']}` {EMOJI['warn_anim']}")
             embed.add_field(name="Active Audio Node", value="  •  ".join(parts), inline=False)
 
     effect = guild_effect[ctx.guild.id] or "Off"

@@ -275,11 +275,11 @@ class LyricsPager(LuffyPanel):
         self._sync()
         await interaction.response.edit_message(embed=self.embed(), view=self)
 
-    @panel_button(label="Prev", emoji="⬅️", style=discord.ButtonStyle.secondary)
+    @panel_button(label="Prev", emoji=EMOJI["arrow_left"], style=discord.ButtonStyle.secondary)
     async def prev(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self._turn(interaction, -1)
 
-    @panel_button(label="Next", emoji="➡️", style=discord.ButtonStyle.secondary)
+    @panel_button(label="Next", emoji=EMOJI["arrow_right"], style=discord.ButtonStyle.secondary)
     async def next(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self._turn(interaction, 1)
 
