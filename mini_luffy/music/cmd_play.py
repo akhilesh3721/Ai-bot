@@ -17,6 +17,7 @@ from .player import (
     player_health_issue,
     queue_duration_ms,
     reconnect_player,
+    render_voice_status,
     safe_start_playback,
     search_track,
     search_tracks,
@@ -62,7 +63,7 @@ async def ensure_voice(ctx, *, notify=None) -> LuffyPlayer | None:
             await send(f"❌ Couldn't join voice: {e}")
             return None
         player.autoplay = wavelink.AutoPlayMode.enabled if autoplay_enabled[guild.id] else wavelink.AutoPlayMode.partial
-        await update_voice_status(player, VOICE_STATUS_IDLE)
+        await update_voice_status(player, render_voice_status(player, idle=True))
     else:
         issue = player_health_issue(player, guild)
         if issue is not None:
@@ -297,10 +298,35 @@ async def run_search_panel(target, query: str, *, ephemeral: bool = False):
     view.message = msg
 
 
+async def _defer_if_slash(ctx):
+    """Acknowledge slash/hybrid commands right away so voice reconnect + Lavalink search never
+    exceed Discord's 3-second interaction deadline."""
+    inter = getattr(ctx, "interaction", None)
+    if inter is None:
+        return
+    try:
+        if not inter.response.is_done():
+            await ctx.defer()
+    except Exception:
+        pass
+
+
+def _queue_position_of(player, track) -> int:
+    try:
+        items = list(player.queue)
+        for idx, item in enumerate(items, start=1):
+            if item is track:
+                return idx
+        return len(items)
+    except Exception:
+        return len(getattr(player, "queue", ()) or ())
+
+
 @bot.command(aliases=["s"])
 @commands.guild_only()
 async def search(ctx, *, query: str):
     """Shows a numbered results card + multi-select dropdown to queue songs."""
+    await _defer_if_slash(ctx)
     async with ctx.typing():
         await run_search_panel(ctx, query)
 
@@ -311,6 +337,7 @@ async def play(ctx, *, query: str):
     if not query.strip():
         await ctx.send("❌ Give me a song name or URL to play.")
         return
+    await _defer_if_slash(ctx)
     player = await ensure_voice(ctx)
     if player is None:
         return
@@ -328,7 +355,7 @@ async def play(ctx, *, query: str):
     try:
         eta_before = _eta_for_new_track(player)
         async with player.queue_lock:
-            was_playing = bool(player.playing)
+            was_playing = bool(player.playing or player.paused)
             if isinstance(result, wavelink.Playlist):
                 for track in result.tracks:
                     track.extras = {"requester": ctx.author.display_name}
@@ -357,13 +384,21 @@ async def play(ctx, *, query: str):
                 if was_playing:
                     reply_embed = _queued_track_embed(
                         result,
-                        heading="Added to Queue",
-                        position=len(player.queue),
+                        heading=f"{EMOJI['queue']} Added to Queue",
+                        position=_queue_position_of(player, result),
                         eta_ms=eta_before,
                         requester=ctx.author.display_name,
                     )
+                else:
+                    reply_embed = _queued_track_embed(
+                        result,
+                        heading=f"{EMOJI['playbuttton']} Added to Queue — Playing Now",
+                        position=None,
+                        eta_ms=None,
+                        requester=ctx.author.display_name,
+                    )
 
-            if not player.playing:
+            if not player.playing and not player.paused:
                 first = player.queue.get()
                 player, _ = await safe_start_playback(
                     player,
@@ -395,6 +430,7 @@ async def playnext(ctx, *, query: str):
     if not query.strip():
         await ctx.send("❌ Give me a song name or URL to play next.")
         return
+    await _defer_if_slash(ctx)
     player = await ensure_voice(ctx)
     if player is None:
         return
@@ -410,7 +446,7 @@ async def playnext(ctx, *, query: str):
     was_playing = False
     try:
         async with player.queue_lock:
-            was_playing = bool(player.playing)
+            was_playing = bool(player.playing or player.paused)
             result.extras = {"requester": ctx.author.display_name}
             player.queue.put_at(0, result)
             if was_playing:
@@ -420,7 +456,7 @@ async def playnext(ctx, *, query: str):
                     rem = max(0, int(getattr(current, "length", 0) or 0) - int(getattr(player, "position", 0) or 0))
                 reply_embed = _queued_track_embed(
                     result,
-                    heading="Queued Up Next",
+                    heading=f"{EMOJI['queue']} Queued Up Next",
                     position=1,
                     eta_ms=rem,
                     requester=ctx.author.display_name,
@@ -435,6 +471,13 @@ async def playnext(ctx, *, query: str):
                     home=ctx.channel,
                 )
                 first = None
+                reply_embed = _queued_track_embed(
+                    result,
+                    heading=f"{EMOJI['playbuttton']} Added to Queue — Playing Now",
+                    position=None,
+                    eta_ms=None,
+                    requester=ctx.author.display_name,
+                )
             save_music_settings()
     except Exception as e:
         if first is not None:
@@ -564,5 +607,6 @@ async def ambience(ctx, preset: str = None):
         await ctx.send(embed=embed, view=AmbienceView())
         return
 
+    await _defer_if_slash(ctx)
     async with ctx.typing():
         await _start_ambience(ctx, preset.lower())

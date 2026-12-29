@@ -2,7 +2,7 @@ import discord
 import wavelink
 from discord.ext import commands
 
-from ..config import EMOJI
+from ..config import EMOJI, OWNER_ID
 from ..core import bot
 from ..embeds import meter_bar
 from .card import (
@@ -14,18 +14,25 @@ from .card import (
 )
 from .player import (
     LuffyPlayer,
+    VC_STATUS_VARIABLES,
     VOICE_STATUS_IDLE,
     cancel_empty_vc_timer,
     cancel_idle_disconnect,
     has_human_listeners,
+    render_voice_status,
     schedule_empty_vc_autoplay_stop,
     update_voice_status,
 )
 from .settings import (
+    DEFAULT_VC_STATUS_IDLE,
+    DEFAULT_VC_STATUS_PLAYING,
     autoplay_enabled,
     dj_check,
     persistent_247,
     save_music_settings,
+    vc_status_enabled,
+    vc_status_idle,
+    vc_status_playing,
 )
 
 
@@ -282,3 +289,115 @@ async def autoplay(ctx):
     await ctx.send(f"♾️ Autoplay turned **{state}** — uses Lavalink's own recommendations (auto-stops after 10 min alone in VC).")
     if player.current:
         await refresh_now_playing(player)
+
+
+@bot.command(name="vcstatus", aliases=["voicestatus", "vcs"])
+@commands.guild_only()
+async def vcstatus(ctx, action: str = None, *, template: str = None):
+    """Customize Discord's voice-channel status with emojis and live variables.
+    Usage:
+      ,vcstatus                        — show current templates, live preview & variables
+      ,vcstatus playing <template>     — set template while playing
+      ,vcstatus idle <template>        — set template while idle
+      ,vcstatus on / off               — enable or disable VC status updates
+      ,vcstatus reset                  — restore default templates
+    """
+    gid = ctx.guild.id
+    player: LuffyPlayer = ctx.voice_client
+
+    def _can_edit():
+        if getattr(ctx.author, "id", None) == OWNER_ID:
+            return True
+        perms = getattr(ctx.author, "guild_permissions", None)
+        return bool(getattr(perms, "manage_guild", False) or getattr(perms, "manage_channels", False))
+
+    act = (action or "").strip().lower()
+    if not act or act in ("show", "view", "preview", "vars", "help"):
+        cur_play = vc_status_playing[gid] or DEFAULT_VC_STATUS_PLAYING
+        cur_idle = vc_status_idle[gid] or DEFAULT_VC_STATUS_IDLE
+        enabled = bool(vc_status_enabled[gid])
+        preview_play = render_voice_status(player, template=cur_play, guild=ctx.guild, ignore_enabled=True) or "*(empty)*"
+        preview_idle = render_voice_status(player, template=cur_idle, idle=True, guild=ctx.guild, ignore_enabled=True) or "*(empty)*"
+        var_lines = "\n".join(f"`{k}` — {v}" for k, v in VC_STATUS_VARIABLES)
+        embed = discord.Embed(
+            description=(
+                f"Status Updates: `{'ON' if enabled else 'OFF'}`\n\n"
+                f"**Playing Template**\n`{cur_play}`\n-# Preview: {preview_play}\n\n"
+                f"**Idle Template**\n`{cur_idle}`\n-# Preview: {preview_idle}\n\n"
+                f"**Usage**\n"
+                f"`,vcstatus playing <template>`\n"
+                f"`,vcstatus idle <template>`\n"
+                f"`,vcstatus on`  •  `,vcstatus off`  •  `,vcstatus reset`"
+            ),
+        )
+        embed.set_author(name=f"{EMOJI['musicplayer']} Voice Chat Status")
+        embed.add_field(name="Supported Variables (emojis work too!)", value=var_lines, inline=False)
+        embed.set_footer(text="Supports Unicode & custom emojis • Max 500 chars • Needs Manage Server or Channels")
+        await ctx.send(embed=embed)
+        return
+
+    if not _can_edit():
+        await ctx.send(f"{EMOJI['cross']} You need **Manage Server** or **Manage Channels** to change voice status templates.")
+        return
+
+    if act in ("playing", "play", "np"):
+        if not template or not template.strip():
+            await ctx.send(f"{EMOJI['cross']} Give a template! Example: `,vcstatus playing 🎵 {{title}} — {{requester}}`")
+            return
+        cleaned = template.strip()[:400]
+        vc_status_playing[gid] = cleaned
+        vc_status_enabled[gid] = True
+        save_music_settings()
+        preview = render_voice_status(player, track=getattr(player, "current", None), guild=ctx.guild)
+        if player and getattr(player, "current", None):
+            await update_voice_status(player, preview)
+        await ctx.send(f"{EMOJI['check']} Playing VC status updated!\n-# Preview: {preview}")
+        return
+
+    if act in ("idle", "empty", "wait"):
+        if not template or not template.strip():
+            await ctx.send(f"{EMOJI['cross']} Give a template! Example: `,vcstatus idle 📻 Waiting • {{listeners}} vibing`")
+            return
+        cleaned = template.strip()[:400]
+        vc_status_idle[gid] = cleaned
+        vc_status_enabled[gid] = True
+        save_music_settings()
+        preview = render_voice_status(player, idle=True, guild=ctx.guild)
+        if player and not getattr(player, "current", None):
+            await update_voice_status(player, preview)
+        await ctx.send(f"{EMOJI['check']} Idle VC status updated!\n-# Preview: {preview}")
+        return
+
+    if act == "off":
+        vc_status_enabled[gid] = False
+        save_music_settings()
+        if player:
+            await update_voice_status(player, None)
+        await ctx.send(f"{EMOJI['check']} Auto voice chat status turned **OFF** and cleared.")
+        return
+
+    if act == "on":
+        vc_status_enabled[gid] = True
+        save_music_settings()
+        if player:
+            if getattr(player, "current", None):
+                await update_voice_status(player, render_voice_status(player, track=player.current))
+            else:
+                await update_voice_status(player, render_voice_status(player, idle=True))
+        await ctx.send(f"{EMOJI['check']} Auto voice chat status turned **ON**.")
+        return
+
+    if act == "reset":
+        vc_status_playing[gid] = None
+        vc_status_idle[gid] = None
+        vc_status_enabled[gid] = True
+        save_music_settings()
+        if player:
+            if getattr(player, "current", None):
+                await update_voice_status(player, render_voice_status(player, track=player.current))
+            else:
+                await update_voice_status(player, render_voice_status(player, idle=True))
+        await ctx.send(f"{EMOJI['check']} Voice chat status templates reset to defaults.")
+        return
+
+    await ctx.send(f"{EMOJI['cross']} Unknown option `{act}`. Use `playing`, `idle`, `on`, `off`, `reset`, or no args to view variables.")

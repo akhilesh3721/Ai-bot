@@ -15,6 +15,7 @@ from .player import (
     has_human_listeners,
     is_autoplay_active,
     mark_player_needs_fresh_voice,
+    render_voice_status,
     schedule_empty_vc_autoplay_stop,
     schedule_idle_disconnect,
     track_requester,
@@ -71,7 +72,7 @@ async def on_wavelink_track_start(payload: wavelink.TrackStartEventPayload):
         await filter_task
     except Exception as e:
         print(f"[Music] apply_filters failed: {e}")
-    await update_voice_status(player, f"** Now Playing: {title[:100]} **")
+    await update_voice_status(player, render_voice_status(player, track=track))
     try:
         recent_tracks[player.guild.id].append({
             "title": title,
@@ -111,7 +112,7 @@ async def on_wavelink_track_end(payload: wavelink.TrackEndEventPayload):
     if player.queue.is_empty and not player.playing and not player.paused:
         player._last_idle_at = time.monotonic()
         if player.autoplay != wavelink.AutoPlayMode.enabled:
-            await update_voice_status(player, VOICE_STATUS_IDLE)
+            await update_voice_status(player, render_voice_status(player, idle=True))
         elif not has_human_listeners(player):
             schedule_empty_vc_autoplay_stop(player, reset=False)
         await disable_now_playing(guild_id, ended_label="ENDED", player=player)
@@ -202,7 +203,7 @@ async def on_wavelink_track_exception(payload: wavelink.TrackExceptionEventPaylo
         player._last_idle_at = time.monotonic()
         await _notify_home(player, f"❌ **{title[:80]}** failed to play and the queue is empty.")
         try:
-            await update_voice_status(player, VOICE_STATUS_IDLE)
+            await update_voice_status(player, render_voice_status(player, idle=True))
         except Exception:
             pass
         await disable_now_playing(guild_id, ended_label="ENDED", player=player)

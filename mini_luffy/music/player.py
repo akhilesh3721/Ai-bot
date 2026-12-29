@@ -1,10 +1,13 @@
 import asyncio
+import re
 import time
 import discord
 import wavelink
 
 from ..config import EMOJI
 from .settings import (
+    DEFAULT_VC_STATUS_IDLE,
+    DEFAULT_VC_STATUS_PLAYING,
     EMPTY_VC_AUTOPLAY_TIMEOUT,
     MUSIC_IDLE_TIMEOUT,
     STALE_IDLE_RECONNECT_SECONDS,
@@ -16,6 +19,9 @@ from .settings import (
     idle_disconnect_tasks,
     persistent_247,
     save_music_settings,
+    vc_status_enabled,
+    vc_status_idle,
+    vc_status_playing,
 )
 
 
@@ -137,9 +143,113 @@ def cancel_idle_disconnect(guild_id):
     if task:
         task.cancel()
 
-VOICE_STATUS_IDLE = "** 🎶 Waiting for song requests **"
+VOICE_STATUS_IDLE = DEFAULT_VC_STATUS_IDLE
 
-async def update_voice_status(player: LuffyPlayer, text: str):
+VC_STATUS_VARIABLES = (
+    ("{title}", "Current track title"),
+    ("{author} / {artist}", "Track artist or channel"),
+    ("{duration}", "Track length (or Live)"),
+    ("{requester}", "Who queued the track"),
+    ("{source}", "YouTube, SoundCloud, Spotify, etc."),
+    ("{queue}", "Upcoming tracks count"),
+    ("{volume}", "Current volume (0–100)"),
+    ("{loop}", "Off / Track / Queue"),
+    ("{autoplay}", "On / Off"),
+    ("{247}", "On / Off"),
+    ("{channel}", "Voice channel name"),
+    ("{listeners}", "Human listeners in VC"),
+    ("{server}", "Server name"),
+    ("{bot}", "Bot display name"),
+)
+
+
+def _vc_status_vars(player: LuffyPlayer | None, *, track=None, guild=None) -> dict[str, str]:
+    guild = guild or (getattr(player, "guild", None) if player is not None else None)
+    channel = getattr(player, "channel", None) if player is not None else None
+    track = track if track is not None else (getattr(player, "current", None) if player is not None else None)
+    gid = getattr(guild, "id", None)
+
+    if track is not None:
+        title = str(getattr(track, "title", None) or "Unknown track")[:120]
+        author = str(getattr(track, "author", None) or "Unknown")[:80]
+        duration = "Live" if getattr(track, "is_stream", False) else format_duration(getattr(track, "length", 0) or 0)
+        requester = str(track_requester(track) or "Autoplay")[:50]
+        source = source_label(track)
+    else:
+        title = "Nothing playing"
+        author = "—"
+        duration = "0:00"
+        requester = "—"
+        source = "—"
+
+    q = getattr(player, "queue", None) if player is not None else None
+    mode = getattr(q, "mode", None)
+    if mode == wavelink.QueueMode.loop:
+        loop_text = "Track"
+    elif mode == wavelink.QueueMode.loop_all:
+        loop_text = "Queue"
+    else:
+        loop_text = "Off"
+
+    members = getattr(channel, "members", None) or ()
+    listeners = sum(1 for m in members if not getattr(m, "bot", False))
+    autoplay_on = bool(
+        (player is not None and getattr(player, "autoplay", None) == wavelink.AutoPlayMode.enabled)
+        or (gid is not None and autoplay_enabled.get(gid, False))
+    )
+    is_247 = bool(gid is not None and persistent_247.get(gid, False))
+    vol = int(getattr(player, "volume", 100) or 0) if player is not None else 100
+    bot_user = getattr(getattr(guild, "me", None), "display_name", None) or "Mini Luffy"
+
+    return {
+        "title": title,
+        "author": author,
+        "artist": author,
+        "duration": duration,
+        "requester": requester,
+        "source": source,
+        "queue": str(len(q) if q is not None else 0),
+        "volume": str(vol),
+        "loop": loop_text,
+        "autoplay": "On" if autoplay_on else "Off",
+        "247": "On" if is_247 else "Off",
+        "channel": str(getattr(channel, "name", None) or "Voice")[:60],
+        "listeners": str(listeners),
+        "server": str(getattr(guild, "name", None) or "Server")[:60],
+        "bot": str(bot_user)[:40],
+    }
+
+
+def render_voice_status(
+    player: LuffyPlayer | None,
+    *,
+    track=None,
+    template: str | None = None,
+    idle: bool = False,
+    guild=None,
+    ignore_enabled: bool = False,
+) -> str | None:
+    """Safely render a customizable VC status template with emojis & variables.
+    Unknown {placeholders} are left intact and never raise KeyError."""
+    guild = guild or (getattr(player, "guild", None) if player is not None else None)
+    gid = getattr(guild, "id", None)
+    if not ignore_enabled and gid is not None and not vc_status_enabled[gid]:
+        return None
+    if template is None:
+        if idle or (track is None and not getattr(player, "current", None)):
+            template = (gid is not None and vc_status_idle[gid]) or DEFAULT_VC_STATUS_IDLE
+        else:
+            template = (gid is not None and vc_status_playing[gid]) or DEFAULT_VC_STATUS_PLAYING
+    mapping = _vc_status_vars(player, track=track, guild=guild)
+    rendered = re.sub(
+        r"\{([a-zA-Z0-9_]+)\}",
+        lambda m: mapping.get(m.group(1).lower(), m.group(0)),
+        str(template),
+    ).strip()
+    return rendered[:500] if rendered else None
+
+
+async def update_voice_status(player: LuffyPlayer, text: str | None):
     """Sets Discord's native voice-channel status text. Needs a recent enough discord.py -
     if this silently does nothing, your discord.py version may not support VoiceChannel.edit(status=...) yet."""
     if not player or not player.channel:
@@ -161,7 +271,7 @@ def schedule_idle_disconnect(player: LuffyPlayer):
         if getattr(player.guild, "voice_client", None) is not player:
             return
         if persistent_247[guild_id]:
-            await update_voice_status(player, VOICE_STATUS_IDLE)
+            await update_voice_status(player, render_voice_status(player, idle=True))
             return
         if player.connected and not player.playing and not player.paused:
             try:
@@ -260,10 +370,10 @@ def schedule_empty_vc_autoplay_stop(player: LuffyPlayer, *, reset: bool = False)
                 await player.stop()
             except Exception as e:
                 print(f"[Music] Failed to stop autoplay in empty VC (guild {guild_id}): {e!r}")
-            await update_voice_status(player, VOICE_STATUS_IDLE)
+            await update_voice_status(player, render_voice_status(player, idle=True))
             await disable_now_playing(guild_id, ended_label="AUTOPLAY STOPPED", player=player)
         else:
-            await update_voice_status(player, VOICE_STATUS_IDLE)
+            await update_voice_status(player, render_voice_status(player, idle=True))
 
         player._last_idle_at = time.monotonic()
         home = getattr(player, "home", None)

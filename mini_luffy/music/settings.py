@@ -199,18 +199,25 @@ now_playing_views = {}              # guild_id -> active MusicControlView
 idle_disconnect_tasks = {}          # guild_id -> asyncio.Task
 empty_vc_tasks = {}                 # guild_id -> asyncio.Task (10 min empty-VC autoplay cutoff)
 
+DEFAULT_VC_STATUS_PLAYING = "** Now Playing: {title} **"
+DEFAULT_VC_STATUS_IDLE = "** 🎶 Waiting for song requests **"
+
 guild_effect = defaultdict(lambda: None)  # guild_id -> active filter preset name or None
 guild_speed = defaultdict(lambda: 1.0)
 guild_pitch = defaultdict(float)
 fairplay_enabled = defaultdict(bool)
 persistent_247 = defaultdict(bool)
 autoplay_enabled = defaultdict(bool)  # guild_id -> whether autoplay should be re-enabled on next connect
+vc_status_playing = defaultdict(lambda: None)  # guild_id -> custom template string or None
+vc_status_idle = defaultdict(lambda: None)     # guild_id -> custom template string or None
+vc_status_enabled = defaultdict(lambda: True)  # guild_id -> whether auto VC status updates are enabled
 
 def save_music_settings():
     state = {}
     all_guild_ids = set(
         list(guild_effect.keys()) + list(guild_speed.keys()) + list(guild_pitch.keys())
         + list(fairplay_enabled.keys()) + list(persistent_247.keys()) + list(autoplay_enabled.keys())
+        + list(vc_status_playing.keys()) + list(vc_status_idle.keys()) + list(vc_status_enabled.keys())
     )
     try:
         all_guild_ids.update(g.id for g in bot.guilds if g.voice_client is not None)
@@ -228,6 +235,9 @@ def save_music_settings():
             "247": bool(persistent_247[guild_id]),
             "autoplay": bool(autoplay_enabled[guild_id]),
             "voice_channel_id": channel_id,
+            "vc_status_playing": vc_status_playing[guild_id],
+            "vc_status_idle": vc_status_idle[guild_id],
+            "vc_status_enabled": bool(vc_status_enabled[guild_id]),
         }
     _saved_settings.clear()
     _saved_settings.update(state)
@@ -253,3 +263,8 @@ for _gid, _data in list(_saved_settings.items()):
     fairplay_enabled[_gid] = _data.get("fairplay") is True
     persistent_247[_gid] = _data.get("247") is True
     autoplay_enabled[_gid] = _data.get("autoplay") is True
+    _vp = _data.get("vc_status_playing")
+    vc_status_playing[_gid] = _vp[:400] if isinstance(_vp, str) and _vp.strip() else None
+    _vi = _data.get("vc_status_idle")
+    vc_status_idle[_gid] = _vi[:400] if isinstance(_vi, str) and _vi.strip() else None
+    vc_status_enabled[_gid] = _data.get("vc_status_enabled") is not False

@@ -29,6 +29,7 @@ FEATURES = [
     "music.playlists",
     "songgame",        # guess-the-song
     "utility",         # remindme, summarize
+    "container_cmd",   # /container interactive Components V2 builder
     "reactions",       # emoji/gif reactions + toggles
     "events",          # on_ready, on_voice_state_update, on_message
 ]

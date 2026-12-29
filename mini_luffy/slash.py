@@ -70,6 +70,8 @@ SLASH_DESCRIPTIONS = {
     "volume": "View or set playback volume from 0 to 100.",
     "stop": "Stop playback and clear the queue.",
     "autoplay": "Toggle Lavalink recommendations after the queue ends.",
+    "vcstatus": "Customize voice chat status with emojis and live variables.",
+    "container": "Build and send a Components V2 container with all features.",
     "seek": "Jump to a timestamp using seconds or mm:ss.",
     "playlist": "View your personal playlists or one playlist's tracks.",
     "playlist create": "Create a personal playlist.",
