@@ -253,20 +253,19 @@ def build_help_home_embed(prefix=DEFAULT_PREFIX, is_owner=False):
     categories = _visible_categories(is_owner=is_owner)
     total_cmds = sum(_category_command_count(data) for data in categories.values())
     cat_lines = [
-        f"{data['emoji']} **{data['label']}** (`{_category_command_count(data)}`) — {data['short']}"
+        f"{data['emoji']} **{data['label']}** (`{_category_command_count(data)}`)\n{data['short']}"
         for data in categories.values()
     ]
     embed = discord.Embed(
-        title=f"{EMOJI['help']} Command Hub",
         description=(
-            f"Browse **{total_cmds}** commands across **{len(categories)}** modules using the dropdown below.\n"
-            f"Server prefix: `{prefix}`  •  Slash commands: `/`"
+            f"Browse **{total_cmds}** commands across **{len(categories)}** modules using the dropdown below.\n\n"
+            f"Prefix: `{prefix}`   •   Slash: `/`\n\n"
+            + "\n\n".join(cat_lines)
         ),
         color=ACCENT_BRAND,
     )
-    embed.set_author(name=f"{EMOJI['robot']} MINI LUFFY  •  AI + STUDIO MUSIC + MOD")
-    embed.add_field(name="Modules", value="\n".join(cat_lines), inline=False)
-    embed.set_footer(text=f"Tip: {prefix}help <command> for usage, aliases & examples")
+    embed.set_author(name=f"{EMOJI['robot']} Mini Luffy  •  Command Hub")
+    embed.set_footer(text=f"Tip: {prefix}help <command> for usage, aliases & details")
     if bot.user is not None:
         embed.set_thumbnail(url=bot.user.display_avatar.url)
     return embed
@@ -276,16 +275,24 @@ def build_help_category_embed(key, prefix=DEFAULT_PREFIX):
     data = HELP_CATEGORIES[key]
     count = _category_command_count(data)
     embed = discord.Embed(
-        title=f"{data['emoji']} {data['label']}",
         description=data.get("description") or data.get("short") or None,
         color=data.get("color", ACCENT_BRAND),
     )
-    embed.set_author(name=f"CATEGORY  •  {count} ENTRIES")
+    embed.set_author(name=f"{data['emoji']} {data['label']}  •  {count} commands")
     groups = data.get("groups") or [(data["label"], data["commands"])]
-    body = "\n\n".join(f"**{name}**\n{_chips(cmds)}" for name, cmds in groups)
+    body_blocks = []
+    for group_name, cmds in groups:
+        if len(groups) > 1:
+            body_blocks.append(f"**{group_name}**")
+        for cmd, desc in cmds:
+            names = _chip_names(cmd)
+            label = f"{prefix}{names[0]}" if names else cmd
+            if " / " in cmd:
+                label = " / ".join(f"{prefix}{n}" for n in names)
+            body_blocks.append(f"`{label}` — {_apply_prefix(desc, prefix)}")
     intro = (embed.description + "\n\n") if embed.description else ""
-    embed.description = (intro + body)[:3700]
-    embed.set_footer(text=f"{prefix}help <command> for full details • Prefix: {prefix}")
+    embed.description = (intro + "\n\n".join(body_blocks))[:3650]
+    embed.set_footer(text=f"{prefix}help <command> for full details  •  Prefix: {prefix}")
     return embed
 
 
@@ -295,16 +302,15 @@ def build_command_detail_embed(key, cmd, desc, prefix=DEFAULT_PREFIX):
     aliases = re.findall(r",(\w+)", cmd)
     usage_raw = _apply_prefix(cmd.split(" (,")[0], prefix)
     embed = discord.Embed(
-        title=f"{data['emoji']} {prefix}{names[0] if names else cmd}",
         description=_apply_prefix(desc, prefix),
         color=data.get("color", ACCENT_BRAND),
     )
-    embed.set_author(name=f"COMMAND DETAIL  •  {data['label'].upper()}")
+    embed.set_author(name=f"{data['emoji']} {prefix}{names[0] if names else cmd}  •  {data['label']}")
     embed.add_field(name="Usage", value=f"`{prefix}{usage_raw}`", inline=False)
     if aliases:
         embed.add_field(name="Aliases", value="  ".join(f"`{prefix}{a}`" for a in aliases), inline=True)
     embed.add_field(name="Slash", value=f"`/{names[0]}`" if names else "`—`", inline=True)
-    embed.set_footer(text=f"Category: {data['label']} • <> required, [] optional")
+    embed.set_footer(text=f"Category: {data['label']}  •  <> required, [] optional")
     return embed
 
 

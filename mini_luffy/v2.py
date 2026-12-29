@@ -20,6 +20,8 @@ MISSING = discord.utils.MISSING
 NO_MENTIONS = discord.AllowedMentions.none()
 V2_TEXT_BUDGET = 3800  # Discord caps the combined text of one V2 message at 4000 characters
 MAX_INLINE_PER_LINE = 3
+# Neutral obsidian glass card look (no loud colored left accent bar) matching modern Discord V2 cards.
+CONTAINER_USE_ACCENT = False
 
 
 def _present(value):
@@ -37,9 +39,32 @@ def _escape_link_label(label):
     return str(label or "").replace("[", "(").replace("]", ")")
 
 
+def _make_separator(*, visible=True, large=False):
+    """Build a native Components V2 Separator with Discord's SeparatorSpacing when supported."""
+    spacing_enum = getattr(discord, "SeparatorSpacing", None)
+    if spacing_enum is not None:
+        spacing = spacing_enum.large if large else spacing_enum.small
+        try:
+            return discord.ui.Separator(visible=visible, spacing=spacing)
+        except TypeError:
+            pass
+    return discord.ui.Separator(visible=visible)
+
+
+def _clean_header_text(raw):
+    text = str(raw or "").strip()
+    if not text:
+        return ""
+    # Strip trailing/leading markdown heading hashes so the top bar stays sleek like a native V2 header.
+    if text.startswith(("# ", "## ", "### ")):
+        text = text.lstrip("#").strip()
+    if text.startswith("**") and text.endswith("**") and len(text) > 4:
+        return text
+    return f"**{text}**"
+
+
 def _format_fields_block(fields):
-    """Render embed fields compactly: pair consecutive inline fields onto one crisp dot-separated
-    line (up to 3 per line) and keep full-width fields clean and scannable."""
+    """Render embed fields with clean breathing room matching modern Discord V2 cards."""
     blocks = []
     inline_run = []
 
@@ -48,7 +73,7 @@ def _format_fields_block(fields):
             return
         for i in range(0, len(inline_run), MAX_INLINE_PER_LINE):
             chunk = inline_run[i : i + MAX_INLINE_PER_LINE]
-            blocks.append("  •  ".join(f"**{name}:** {value}" for name, value in chunk))
+            blocks.append("   •   ".join(f"**{name}:** {value}" for name, value in chunk))
         inline_run.clear()
 
     for field in fields:
@@ -58,13 +83,18 @@ def _format_fields_block(fields):
             inline_run.append((name, value))
         else:
             flush_inline()
-            blocks.append(f"**{name}**\n{value}")
+            blocks.append(f"**{name}**\n\n{value}" if "\n\n" in value else f"**{name}**\n{value}")
     flush_inline()
     return "\n\n".join(blocks)
 
 
 def embed_to_components(embed, _state=None):
-    """Convert a discord.Embed description into a list of Container children.
+    """Convert a discord.Embed description into modern, neutral obsidian Components V2 children:
+    - Sleek single-line header bar (**emoji Label**) + hairline Separator (when a header exists)
+    - Generous spacing for body text & fields
+    - Section + Thumbnail accessory for side-by-side avatars/artwork
+    - MediaGallery for full-width rounded images
+    - Quiet subtext footer + native Discord timestamps
 
     `_state` carries the shared remaining character budget across multi-container
     messages so Discord's 4000-char V2 limit is never exceeded."""
@@ -82,24 +112,49 @@ def embed_to_components(embed, _state=None):
         state["left"] -= len(value)
         return value
 
-    head = []
-    if embed.author.name and embed.author.name != EMBED_BRAND:
-        head.append(f"-# {embed.author.name}")
-    if embed.title:
-        title_str = str(embed.title)
-        if embed.url:
-            title = f"[{_escape_link_label(title_str)}]({embed.url})"
-        else:
-            title = title_str
-        # Don't double-prefix markdown headings if a caller already supplied one.
-        if title.lstrip().startswith(("# ", "## ", "### ")):
-            head.append(title)
-        else:
-            head.append(f"## {title}")
-    if embed.description and str(embed.description).strip():
-        head.append(str(embed.description))
-    main = text("\n".join(head))
+    author_name = (embed.author.name or "").strip() if embed.author else ""
+    has_custom_author = bool(author_name) and author_name != EMBED_BRAND
+    title_str = str(embed.title).strip() if embed.title else ""
+    desc_str = str(embed.description).strip() if embed.description and str(embed.description).strip() else ""
 
+    if title_str:
+        rendered_title = f"[{_escape_link_label(title_str)}]({embed.url})" if embed.url else title_str
+    else:
+        rendered_title = ""
+
+    # Determine the clean top header bar + hairline divider (matching Vynox-style V2 cards).
+    header_line = ""
+    body_parts = []
+    if has_custom_author and (rendered_title or desc_str or embed.fields):
+        header_line = _clean_header_text(author_name)
+        if rendered_title:
+            if rendered_title.lstrip().startswith(("# ", "## ", "### ")):
+                body_parts.append(rendered_title)
+            else:
+                body_parts.append(f"**{rendered_title}**")
+        if desc_str:
+            body_parts.append(desc_str)
+    elif rendered_title and (desc_str or embed.fields):
+        header_line = _clean_header_text(rendered_title)
+        if desc_str:
+            body_parts.append(desc_str)
+    else:
+        # Compact single-message card (e.g. short status replies): no unnecessary divider.
+        if has_custom_author:
+            body_parts.append(_clean_header_text(author_name))
+        if rendered_title:
+            body_parts.append(_clean_header_text(rendered_title))
+        if desc_str:
+            body_parts.append(desc_str)
+
+    if header_line:
+        hdr = text(header_line)
+        if hdr:
+            items.append(discord.ui.TextDisplay(hdr))
+            if body_parts or embed.fields:
+                items.append(_make_separator(visible=True, large=False))
+
+    main = text("\n\n".join(body_parts)) if body_parts else ""
     thumb = embed.thumbnail.url if embed.thumbnail else None
     thumb_used = False
     if main:
@@ -114,8 +169,8 @@ def embed_to_components(embed, _state=None):
     if embed.fields:
         body = text(_format_fields_block(embed.fields))
         if body:
-            if items:
-                items.append(discord.ui.Separator(visible=True))
+            if main:
+                items.append(_make_separator(visible=True, large=False))
             if thumb and not thumb_used:
                 items.append(
                     discord.ui.Section(discord.ui.TextDisplay(body), accessory=discord.ui.Thumbnail(thumb))
@@ -144,11 +199,12 @@ def embed_to_components(embed, _state=None):
     elif footer.endswith(f" • {EMBED_BRAND}"):
         footer = footer[: -len(f" • {EMBED_BRAND}")].strip() or None
     if embed.timestamp:
-        stamp = f"<t:{int(embed.timestamp.timestamp())}:f>"
-        footer = f"{footer} • {stamp}" if footer else stamp
+        stamp = f"<t:{int(embed.timestamp.timestamp())}:R>"
+        footer = f"{footer}  •  {stamp}" if footer else stamp
     if footer:
         footer_line = text(f"-# {footer}")
         if footer_line:
+            items.append(_make_separator(visible=True, large=False))
             items.append(discord.ui.TextDisplay(footer_line))
 
     if not items:
@@ -156,7 +212,9 @@ def embed_to_components(embed, _state=None):
     return items
 
 
-def _accent_for(embeds):
+def _accent_for(embeds, *, keep_accent=False):
+    if not (CONTAINER_USE_ACCENT or keep_accent):
+        return None
     for embed in embeds:
         if embed.color is not None and embed.color.value != 0:
             return embed.color
@@ -272,30 +330,31 @@ class LuffyPanel(discord.ui.LayoutView):
         embeds = self._panel_embeds or [discord.Embed(description="\u200b")]
         rows = self._control_rows()
         split = bool(getattr(self, "split_containers", False)) and len(embeds) > 1
+        keep_accent = bool(getattr(self, "keep_accent", False))
         shared_state = {"left": V2_TEXT_BUDGET}
 
         if not split:
-            container = discord.ui.Container(accent_colour=_accent_for(embeds))
+            container = discord.ui.Container(accent_colour=_accent_for(embeds, keep_accent=keep_accent))
             for index, embed in enumerate(embeds):
                 if index:
-                    container.add_item(discord.ui.Separator(visible=True))
+                    container.add_item(_make_separator(visible=True, large=False))
                 for part in self._embed_parts(embed, _state=shared_state):
                     container.add_item(part)
             if rows:
-                container.add_item(discord.ui.Separator(visible=False))
+                container.add_item(_make_separator(visible=True, large=False))
                 self._add_control_rows(container, rows)
             super().add_item(container)
         else:
             last_container = None
             for embed in embeds:
-                container = discord.ui.Container(accent_colour=_accent_for([embed]))
+                container = discord.ui.Container(accent_colour=_accent_for([embed], keep_accent=keep_accent))
                 for part in self._embed_parts(embed, _state=shared_state):
                     container.add_item(part)
                 super().add_item(container)
                 last_container = container
             if rows and last_container is not None:
                 # Controls stay attached to the final (Controls) card.
-                last_container.add_item(discord.ui.Separator(visible=False))
+                last_container.add_item(_make_separator(visible=True, large=False))
                 self._add_control_rows(last_container, rows)
         return self
 

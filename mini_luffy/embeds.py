@@ -70,19 +70,13 @@ def format_uptime(seconds):
 
 
 def style_embed(embed):
-    """Apply the bot's card styling without overwriting command-specific content.
+    """Apply minimal card defaults without injecting noisy brand headers/footers.
 
     NOTE: embeds are no longer sent to Discord. They are only used as a small
     description object (title / text / fields / colour) that the Components V2
-    layer turns into a Container."""
+    layer turns into a neutral obsidian Container."""
     if not isinstance(embed, discord.Embed):
         return embed
-    if not embed.author.name:
-        embed.set_author(name=EMBED_BRAND)
-    if not embed.footer.text:
-        embed.set_footer(text=EMBED_FOOTER)
-    elif embed.footer.text.strip() and EMBED_BRAND not in embed.footer.text:
-        embed.set_footer(text=f"{embed.footer.text} • {EMBED_BRAND}")
     if embed.color is None or embed.color.value == 0:
         embed.color = DEFAULT_EMBED_COLOR
     return embed
