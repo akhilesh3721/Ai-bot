@@ -46,11 +46,14 @@ async def on_ready():
     if not getattr(bot, "_slash_commands_synced", False):
         try:
             apply_slash_descriptions()
+            local_cmds = [c.name for c in bot.tree.get_commands()]
             synced = await bot.tree.sync()
             bot._slash_commands_synced = True
-            print(f"✅ Synced {len(synced)} slash commands.")
+            print(f"✅ Synced {len(synced)}/{len(local_cmds)} global slash commands.")
         except Exception as e:
-            print(f"Slash command sync failed: {e}")
+            import traceback
+            print(f"❌ Slash command sync failed: {e!r}")
+            traceback.print_exc()
     if not getattr(bot, "_music_initialized", False):
         bot._music_initialized = True
         await connect_lavalink()

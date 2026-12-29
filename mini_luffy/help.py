@@ -64,6 +64,7 @@ HELP_CATEGORIES = {
                 ("volume [0-100]", "Visual volume bar or set level"),
             ]),
             ("🔌 Session & Radio", [
+                ("session [artist] (,vibe, ,mix)", "Interactive curator: artist, language, genre, era, FX & QoL"),
                 ("ambience [preset]", "Interactive soundscape picker (rain, fire, cafe, study...)"),
                 ("247", "Toggle 24/7 mode (stay in voice; autoplay pauses after 10m alone)"),
                 ("autoplay", "Toggle auto-continuing with similar tracks"),
@@ -142,6 +143,7 @@ HELP_CATEGORIES = {
             ("leaveall [confirm]", "Leave every other server"),
             ("reactions [on|off]", "Toggle situational reactions/gifs"),
             ("smartreact [on|off]", "Toggle LLM-based reaction fallback"),
+            ("sync [here|clear]", "Force-sync slash commands globally or instantly here"),
         ],
     },
 }

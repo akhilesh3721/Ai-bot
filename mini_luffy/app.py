@@ -26,6 +26,7 @@ FEATURES = [
     "music.cmd_controls",
     "music.cmd_queue",
     "music.cmd_lyrics",  # ,lyrics - live-synced lyrics card
+    "music.cmd_session", # /session - interactive vibe, artist, language & QoL menu
     "music.playlists",
     "songgame",        # guess-the-song
     "utility",         # remindme, summarize

@@ -294,14 +294,7 @@ async def autoplay(ctx):
 @bot.command(name="vcstatus", aliases=["voicestatus", "vcs"])
 @commands.guild_only()
 async def vcstatus(ctx, action: str = None, *, template: str = None):
-    """Customize Discord's voice-channel status with emojis and live variables.
-    Usage:
-      ,vcstatus                        — show current templates, live preview & variables
-      ,vcstatus playing <template>     — set template while playing
-      ,vcstatus idle <template>        — set template while idle
-      ,vcstatus on / off               — enable or disable VC status updates
-      ,vcstatus reset                  — restore default templates
-    """
+    """Customize voice chat status with emojis and live variables."""
     gid = ctx.guild.id
     player: LuffyPlayer = ctx.voice_client
 
