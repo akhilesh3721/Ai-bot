@@ -24,7 +24,13 @@ from .music.card import disable_now_playing
 from .music.cmd_lyrics import stop_live
 from .music.cmd_queue import handle_song_request
 from .music.node import connect_lavalink, restore_music_state
-from .music.player import cancel_idle_disconnect
+from .music.player import (
+    cancel_empty_vc_timer,
+    cancel_idle_disconnect,
+    has_human_listeners,
+    is_autoplay_active,
+    schedule_empty_vc_autoplay_stop,
+)
 from .music.settings import songrequest_channels
 from .plain import plain_messages
 from .reactions import handle_situational_reactions
@@ -52,17 +58,49 @@ async def on_ready():
 
 @bot.event
 async def on_voice_state_update(member, before, after):
-    """Cleans up our bookkeeping (idle timers, card updater, stale views) if the bot gets
-    disconnected from voice some way other than our own commands - manually kicked from the
-    channel, the channel got deleted, etc. Doesn't touch persisted settings like 24/7 or DJ role."""
+    """Cleans up bookkeeping (idle timers, empty-VC autoplay timer, card updater, stale views) if
+    the bot gets disconnected, and automatically stops autoplay if no human stays in VC for 10 min."""
     bot_id = getattr(getattr(bot, "user", None), "id", None)
-    if bot_id is None or member.id != bot_id:
+    before_ch = getattr(before, "channel", None)
+    after_ch = getattr(after, "channel", None)
+    if bot_id is not None and member.id == bot_id:
+        if before_ch is not None and after_ch is None:
+            guild_id = before_ch.guild.id
+            current_vc = getattr(before_ch.guild, "voice_client", None)
+            if current_vc is None or not getattr(current_vc, "connected", False):
+                cancel_idle_disconnect(guild_id)
+                cancel_empty_vc_timer(guild_id)
+                stop_live(guild_id)
+                await disable_now_playing(guild_id)
+        elif after_ch is not None and before_ch != after_ch:
+            player = getattr(after_ch.guild, "voice_client", None)
+            if player is not None:
+                if has_human_listeners(player):
+                    cancel_empty_vc_timer(after_ch.guild.id)
+                elif is_autoplay_active(player, after_ch.guild.id):
+                    schedule_empty_vc_autoplay_stop(player, reset=True)
         return
-    if before.channel is not None and after.channel is None:
-        guild_id = before.channel.guild.id
-        cancel_idle_disconnect(guild_id)
-        stop_live(guild_id)
-        await disable_now_playing(guild_id)
+
+    # Ignore non-channel changes (mute/deafen/streaming).
+    if before_ch == after_ch or getattr(member, "bot", False):
+        return
+    guild = getattr(member, "guild", None) or getattr(before_ch, "guild", None) or getattr(after_ch, "guild", None)
+    if guild is None:
+        return
+    player = getattr(guild, "voice_client", None)
+    if player is None or getattr(player, "channel", None) is None:
+        return
+    bot_ch_id = getattr(player.channel, "id", None)
+    touched_bot_ch = (
+        (before_ch is not None and getattr(before_ch, "id", None) == bot_ch_id)
+        or (after_ch is not None and getattr(after_ch, "id", None) == bot_ch_id)
+    )
+    if not touched_bot_ch:
+        return
+    if has_human_listeners(player):
+        cancel_empty_vc_timer(guild.id)
+    elif is_autoplay_active(player, guild.id):
+        schedule_empty_vc_autoplay_stop(player, reset=False)
 
 def remember_bot_reply(channel_id, text):
     if not text:

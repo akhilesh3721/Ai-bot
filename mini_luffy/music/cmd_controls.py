@@ -19,9 +19,12 @@ from .card import (
 from .player import (
     LuffyPlayer,
     VOICE_STATUS_IDLE,
+    cancel_empty_vc_timer,
     cancel_idle_disconnect,
     format_duration,
+    has_human_listeners,
     queue_duration_ms,
+    schedule_empty_vc_autoplay_stop,
     source_label,
     update_voice_status,
 )
@@ -128,6 +131,7 @@ async def leave(ctx):
         await ctx.send(f"❌ Couldn't disconnect: {e}")
         return
     cancel_idle_disconnect(ctx.guild.id)
+    cancel_empty_vc_timer(ctx.guild.id)
     persistent_247[ctx.guild.id] = False
     save_music_settings()
     cancel_now_playing_updates(ctx.guild.id)
@@ -283,6 +287,7 @@ async def stop(ctx):
         await ctx.send(f"❌ Couldn't stop playback: {e}")
         return
     cancel_now_playing_updates(ctx.guild.id)
+    cancel_empty_vc_timer(ctx.guild.id)
     await disable_now_playing(ctx.guild.id, ended_label="STOPPED", player=player)
     await ctx.send(f"{EMOJI['disabled']} Stopped and cleared the queue.")
 
@@ -299,13 +304,16 @@ async def autoplay(ctx):
     if player.autoplay == wavelink.AutoPlayMode.enabled:
         player.autoplay = wavelink.AutoPlayMode.partial
         autoplay_enabled[ctx.guild.id] = False
+        cancel_empty_vc_timer(ctx.guild.id)
         state = "OFF"
     else:
         player.autoplay = wavelink.AutoPlayMode.enabled
         autoplay_enabled[ctx.guild.id] = True
+        if not has_human_listeners(player):
+            schedule_empty_vc_autoplay_stop(player, reset=True)
         state = "ON"
     save_music_settings()
-    await ctx.send(f"♾️ Autoplay turned **{state}** — uses Lavalink's own recommendations.")
+    await ctx.send(f"♾️ Autoplay turned **{state}** — uses Lavalink's own recommendations (auto-stops after 10 min alone in VC).")
     if player.current:
         await refresh_now_playing(player)
 

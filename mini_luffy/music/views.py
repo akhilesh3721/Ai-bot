@@ -618,9 +618,14 @@ class MusicControlView(LuffyPanel):
         if player.autoplay == wavelink.AutoPlayMode.enabled:
             player.autoplay = wavelink.AutoPlayMode.partial
             autoplay_enabled[self.guild_id] = False
+            from .player import cancel_empty_vc_timer
+            cancel_empty_vc_timer(self.guild_id)
         else:
             player.autoplay = wavelink.AutoPlayMode.enabled
             autoplay_enabled[self.guild_id] = True
+            from .player import has_human_listeners, schedule_empty_vc_autoplay_stop
+            if not has_human_listeners(player):
+                schedule_empty_vc_autoplay_stop(player, reset=True)
         save_music_settings()
         await interaction.response.defer()
         await _refresh_after_action(interaction, player, f"{EMOJI['autoplay']} Autoplay toggled.")

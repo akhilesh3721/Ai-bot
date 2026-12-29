@@ -8,7 +8,7 @@ from ..config import EMOJI
 from ..core import bot
 from ..embeds import ACCENT_GOLD, ACCENT_MUSIC, safe_md_link
 from .cmd_play import ensure_voice
-from .player import apply_fairplay_order, format_duration, search_track
+from .player import apply_fairplay_order, format_duration, safe_start_playback, search_track
 from .settings import fairplay_enabled, save_music_settings
 from ..store import load_json, save_json
 from ..v2 import LuffyPanel, panel_button
@@ -281,7 +281,13 @@ async def _queue_playlist_tracks(ctx_or_inter, name, tracks, *, reply_ephemeral=
                 apply_fairplay_order(player)
             if not player.playing:
                 first = player.queue.get()
-                await player.play(first)
+                player, _ = await safe_start_playback(
+                    player,
+                    first,
+                    guild=guild,
+                    channel=getattr(player, "channel", None) or getattr(getattr(user, "voice", None), "channel", None),
+                    home=getattr(player, "home", None),
+                )
             save_music_settings()
     except Exception as e:
         if added:

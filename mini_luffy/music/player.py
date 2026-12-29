@@ -1,8 +1,22 @@
 import asyncio
+import time
 import discord
 import wavelink
 
-from .settings import MUSIC_IDLE_TIMEOUT, guild_effect, guild_pitch, guild_speed, idle_disconnect_tasks, persistent_247
+from ..config import EMOJI
+from .settings import (
+    EMPTY_VC_AUTOPLAY_TIMEOUT,
+    MUSIC_IDLE_TIMEOUT,
+    STALE_IDLE_RECONNECT_SECONDS,
+    autoplay_enabled,
+    empty_vc_tasks,
+    guild_effect,
+    guild_pitch,
+    guild_speed,
+    idle_disconnect_tasks,
+    persistent_247,
+    save_music_settings,
+)
 
 
 class LuffyPlayer(wavelink.Player):
@@ -13,6 +27,10 @@ class LuffyPlayer(wavelink.Player):
         self._now_playing_message = None
         self.queue_lock = asyncio.Lock()
         self._filters_active = False
+        self._needs_fresh_voice = False
+        self._last_voice_issue: str | None = None
+        self._last_idle_at: float | None = None
+        self._auto_recovered_track_key = None
 
 def format_duration(ms):
     if not ms:
@@ -159,6 +177,345 @@ def schedule_idle_disconnect(player: LuffyPlayer):
             idle_disconnect_tasks.pop(guild_id, None)
 
     task.add_done_callback(_done)
+
+
+def is_autoplay_active(player: LuffyPlayer | None, guild_id: int) -> bool:
+    """True if autoplay is enabled on the live player or persisted settings."""
+    if player is not None and getattr(player, "autoplay", None) == wavelink.AutoPlayMode.enabled:
+        return True
+    return bool(autoplay_enabled.get(guild_id, False))
+
+
+def has_human_listeners(player: LuffyPlayer | None) -> bool:
+    """True when at least one non-bot user is in the player's voice channel."""
+    channel = getattr(player, "channel", None) if player is not None else None
+    if channel is None:
+        return False
+    members = getattr(channel, "members", None) or ()
+    return any(not getattr(m, "bot", False) for m in members)
+
+
+def is_empty_vc_timer_running(guild_id: int) -> bool:
+    task = empty_vc_tasks.get(guild_id)
+    return task is not None and not task.done()
+
+
+def cancel_empty_vc_timer(guild_id: int):
+    task = empty_vc_tasks.pop(guild_id, None)
+    if task and not task.done():
+        task.cancel()
+
+
+def schedule_empty_vc_autoplay_stop(player: LuffyPlayer, *, reset: bool = False):
+    """Stop autoplay (and clear/stop endless playback) if no human stays in VC for 10 minutes.
+    Does not reset an already-running countdown unless ``reset=True``, so new 3-minute autoplay
+    tracks won't endlessly push back the 10-minute deadline."""
+    guild = getattr(player, "guild", None)
+    if guild is None:
+        return
+    guild_id = guild.id
+    if not is_autoplay_active(player, guild_id):
+        cancel_empty_vc_timer(guild_id)
+        return
+    if not reset and is_empty_vc_timer_running(guild_id):
+        return
+    cancel_empty_vc_timer(guild_id)
+
+    async def _stop_empty_autoplay():
+        try:
+            await asyncio.sleep(EMPTY_VC_AUTOPLAY_TIMEOUT)
+        except asyncio.CancelledError:
+            return
+        active = getattr(guild, "voice_client", None)
+        if active is not player or not getattr(player, "connected", False):
+            return
+        if has_human_listeners(player):
+            return
+        if not is_autoplay_active(player, guild_id):
+            return
+
+        # Turn autoplay off cleanly so Lavalink won't pick more tracks in an empty VC.
+        player.autoplay = wavelink.AutoPlayMode.partial
+        autoplay_enabled[guild_id] = False
+        save_music_settings()
+
+        auto_queue = getattr(player, "auto_queue", None)
+        if auto_queue is not None:
+            try:
+                auto_queue.clear()
+            except Exception:
+                pass
+
+        was_active = bool(
+            getattr(player, "playing", False)
+            or getattr(player, "paused", False)
+            or getattr(player, "current", None) is not None
+        )
+        if was_active:
+            from .card import cancel_now_playing_updates, disable_now_playing
+            from .cmd_lyrics import stop_live
+            cancel_now_playing_updates(guild_id)
+            stop_live(guild_id)
+            try:
+                await player.stop()
+            except Exception as e:
+                print(f"[Music] Failed to stop autoplay in empty VC (guild {guild_id}): {e!r}")
+            await update_voice_status(player, VOICE_STATUS_IDLE)
+            await disable_now_playing(guild_id, ended_label="AUTOPLAY STOPPED", player=player)
+        else:
+            await update_voice_status(player, VOICE_STATUS_IDLE)
+
+        player._last_idle_at = time.monotonic()
+        home = getattr(player, "home", None)
+        if home is not None:
+            try:
+                mins = max(1, EMPTY_VC_AUTOPLAY_TIMEOUT // 60)
+                suffix = " (staying in VC for 24/7 mode)." if persistent_247[guild_id] else "."
+                await home.send(
+                    f"{EMOJI['autoplay']} No one has been in voice for **{mins} minutes** — stopped autoplay{suffix}"
+                )
+            except Exception as e:
+                print(f"[Music] Couldn't send empty-VC autoplay notice: {e!r}")
+
+        if not persistent_247[guild_id]:
+            schedule_idle_disconnect(player)
+
+    task = asyncio.create_task(_stop_empty_autoplay())
+    empty_vc_tasks[guild_id] = task
+
+    def _done(_task):
+        if empty_vc_tasks.get(guild_id) is _task:
+            empty_vc_tasks.pop(guild_id, None)
+
+    task.add_done_callback(_done)
+
+
+def mark_player_needs_fresh_voice(player: LuffyPlayer | None, reason: str):
+    if player is None:
+        return
+    player._needs_fresh_voice = True
+    player._last_voice_issue = reason
+
+
+def player_health_issue(player: LuffyPlayer | None, guild=None) -> str | None:
+    """Return None when the voice player looks healthy, or a short reason string if it should
+    be cleanly reconnected (e.g. zombie 24/7 session, dropped node, missing voice credentials)."""
+    if player is None:
+        return "missing player"
+    if not getattr(player, "connected", False):
+        return "not connected"
+    if getattr(player, "_needs_fresh_voice", False):
+        return getattr(player, "_last_voice_issue", None) or "voice session invalidated"
+    channel = getattr(player, "channel", None)
+    if channel is None:
+        return "no voice channel"
+    guild = guild or getattr(player, "guild", None)
+    if guild is not None:
+        me = getattr(guild, "me", None)
+        me_voice = getattr(me, "voice", None) if me is not None else None
+        me_channel = getattr(me_voice, "channel", None) if me_voice is not None else None
+        if me is not None and (me_voice is None or me_channel is None):
+            return "discord voice dropped"
+        if me_channel is not None and getattr(me_channel, "id", None) != getattr(channel, "id", None):
+            return "voice channel mismatch"
+    node = getattr(player, "node", None)
+    if node is None or getattr(node, "status", None) is not wavelink.NodeStatus.CONNECTED:
+        return "lavalink node disconnected"
+
+    vs = getattr(player, "_voice_state", None)
+    if isinstance(vs, dict):
+        voice = vs.get("voice")
+        if isinstance(voice, dict):
+            if not voice.get("session_id") or not voice.get("endpoint") or not voice.get("token"):
+                return "missing lavalink voice credentials"
+
+    if not getattr(player, "playing", False) and not getattr(player, "paused", False):
+        last_idle = getattr(player, "_last_idle_at", None)
+        if isinstance(last_idle, (int, float)) and (time.monotonic() - last_idle) >= STALE_IDLE_RECONNECT_SECONDS:
+            return "stale idle 24/7 session"
+    return None
+
+
+async def connect_fresh_player(channel) -> LuffyPlayer:
+    """Connect a fresh LuffyPlayer to ``channel`` with self-deaf enabled when supported."""
+    try:
+        player = await channel.connect(cls=LuffyPlayer, self_deaf=True)
+    except TypeError:
+        player = await channel.connect(cls=LuffyPlayer)
+    player._needs_fresh_voice = False
+    player._last_voice_issue = None
+    player._last_idle_at = None
+    return player
+
+
+async def reconnect_player(guild, channel, home=None, *, old_player: LuffyPlayer | None = None) -> LuffyPlayer:
+    """Force-disconnect a stale/zombie player and reconnect cleanly on a healthy Lavalink node,
+    preserving queue, loop mode, autoplay preference, volume, and home channel."""
+    old_player = old_player if old_player is not None else getattr(guild, "voice_client", None)
+    saved_queue = []
+    saved_mode = None
+    saved_autoplay = (
+        wavelink.AutoPlayMode.enabled if autoplay_enabled[guild.id] else wavelink.AutoPlayMode.partial
+    )
+    saved_volume = 100
+    saved_home = home
+    if old_player is not None:
+        try:
+            saved_queue = list(getattr(old_player, "queue", ()) or ())
+        except Exception:
+            saved_queue = []
+        saved_mode = getattr(getattr(old_player, "queue", None), "mode", None)
+        old_auto = getattr(old_player, "autoplay", None)
+        if old_auto is not None:
+            saved_autoplay = old_auto
+        try:
+            vol = getattr(old_player, "volume", None)
+            if isinstance(vol, (int, float)) and 0 <= int(vol) <= 100:
+                saved_volume = int(vol)
+        except Exception:
+            saved_volume = 100
+        if saved_home is None:
+            saved_home = getattr(old_player, "home", None)
+
+        try:
+            await old_player.disconnect(force=True)
+        except TypeError:
+            try:
+                await old_player.disconnect()
+            except Exception:
+                pass
+        except Exception as e:
+            print(f"[Music] Force disconnect during reconnect failed: {e!r}")
+
+        # Let Discord finish tearing down the stale voice session before rejoining.
+        await asyncio.sleep(0.35)
+
+    new_player = await connect_fresh_player(channel)
+    new_player.home = saved_home or channel
+    new_player.autoplay = saved_autoplay
+    if saved_mode is not None:
+        try:
+            new_player.queue.mode = saved_mode
+        except Exception:
+            pass
+    for queued in saved_queue:
+        try:
+            new_player.queue.put(queued)
+        except Exception:
+            pass
+    if saved_volume != 100:
+        try:
+            await new_player.set_volume(saved_volume)
+        except Exception:
+            pass
+    if getattr(guild, "id", None) is not None and (
+        guild_effect[guild.id] or guild_speed[guild.id] != 1.0 or guild_pitch[guild.id] != 0
+    ):
+        try:
+            await apply_filters(new_player, only_if_needed=True)
+        except Exception as e:
+            print(f"[Music] Reapply filters after reconnect failed: {e!r}")
+    return new_player
+
+
+def _track_identity(track) -> str:
+    return str(
+        getattr(track, "encoded", None)
+        or getattr(track, "identifier", None)
+        or getattr(track, "uri", None)
+        or getattr(track, "title", None)
+        or id(track)
+    )
+
+
+def _same_track(a, b) -> bool:
+    if a is None or b is None:
+        return False
+    if a is b:
+        return True
+    return _track_identity(a) == _track_identity(b)
+
+
+def _schedule_playback_watchdog(player: LuffyPlayer, track, *, guild, channel):
+    """Detects the silent 'Now Playing but 0ms progress' zombie-voice bug after 24/7 idle and
+    automatically reconnects the voice session once to resume audio."""
+    if getattr(track, "is_stream", False):
+        return
+    track_key = _track_identity(track)
+
+    async def _watch():
+        try:
+            await asyncio.sleep(6)
+            if getattr(guild, "voice_client", None) is not player:
+                return
+            if not _same_track(getattr(player, "current", None), track):
+                return
+            if getattr(player, "paused", False) or not has_human_listeners(player):
+                return
+            pos = int(getattr(player, "position", 0) or 0)
+            if pos > 500:
+                return
+
+            # Give slow public nodes one extra grace window before reconnecting.
+            await asyncio.sleep(3)
+            if getattr(guild, "voice_client", None) is not player:
+                return
+            if not _same_track(getattr(player, "current", None), track):
+                return
+            if getattr(player, "paused", False) or not has_human_listeners(player):
+                return
+            pos = int(getattr(player, "position", 0) or 0)
+            if pos > 500:
+                return
+            if getattr(player, "_auto_recovered_track_key", None) == track_key:
+                return
+
+            title = str(getattr(track, "title", None) or "Unknown track")[:80]
+            print(f"[Music] Silent/stalled playback detected on '{title}' (pos={pos}ms) — reconnecting voice session.")
+            from .node import ensure_lavalink_connected
+            await ensure_lavalink_connected()
+            target_channel = getattr(player, "channel", None) or channel
+            new_player = await reconnect_player(guild, target_channel, home=getattr(player, "home", None), old_player=player)
+            new_player._auto_recovered_track_key = track_key
+            await new_player.play(track, paused=False)
+        except asyncio.CancelledError:
+            return
+        except Exception as e:
+            print(f"[Music] Playback watchdog recovery failed: {e!r}")
+
+    asyncio.create_task(_watch())
+
+
+async def safe_start_playback(
+    player: LuffyPlayer,
+    track,
+    *,
+    guild,
+    channel,
+    home=None,
+    start_ms: int = 0,
+) -> tuple[LuffyPlayer, bool]:
+    """Starts playback with paused=False, automatically reconnecting a stale/zombie player on
+    failure, and watches briefly for the silent 0ms-progress bug. Returns (active_player, reconnected)."""
+    reconnected = False
+    player._last_idle_at = None
+    play_kwargs = {"paused": False}
+    if start_ms > 0:
+        play_kwargs["start"] = start_ms
+
+    try:
+        await player.play(track, **play_kwargs)
+    except Exception as first_err:
+        print(f"[Music] player.play() failed ({first_err!r}) — reconnecting voice player and retrying once.")
+        from .node import ensure_lavalink_connected
+        await ensure_lavalink_connected()
+        player = await reconnect_player(guild, channel, home=home or getattr(player, "home", None), old_player=player)
+        reconnected = True
+        await player.play(track, **play_kwargs)
+
+    player._auto_recovered_track_key = None if not reconnected else _track_identity(track)
+    _schedule_playback_watchdog(player, track, guild=guild, channel=channel)
+    return player, reconnected
 
 SEARCH_TIMEOUT = 8  # seconds per source; public Lavalink nodes shouldn't stall commands longer
 

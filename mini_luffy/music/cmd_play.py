@@ -11,8 +11,13 @@ from .player import (
     LuffyPlayer,
     VOICE_STATUS_IDLE,
     apply_fairplay_order,
+    cancel_empty_vc_timer,
+    connect_fresh_player,
     format_duration,
+    player_health_issue,
     queue_duration_ms,
+    reconnect_player,
+    safe_start_playback,
     search_track,
     search_tracks,
     source_label,
@@ -23,8 +28,9 @@ from ..v2 import LuffyPanel
 
 
 async def ensure_voice(ctx, *, notify=None) -> LuffyPlayer | None:
-    """Ensures the author is in a voice channel, Lavalink is reachable, and the bot is connected there.
-    Accepts either a command Context or an Interaction; `notify(text)` overrides how errors are sent."""
+    """Ensures the author is in a voice channel, Lavalink is reachable, and the bot has a healthy
+    player there (transparently reconnecting stale/zombie 24/7 sessions). Accepts a Context,
+    Interaction, or Message; `notify(text)` overrides how errors are sent."""
     async def send(text):
         if notify is not None:
             await notify(text)
@@ -46,22 +52,33 @@ async def ensure_voice(ctx, *, notify=None) -> LuffyPlayer | None:
         await send("❌ Music system is unavailable right now (Lavalink is down). Try again shortly.")
         return None
 
+    cancel_empty_vc_timer(guild.id)
+    home = getattr(ctx, "channel", None) or channel
     player: LuffyPlayer = getattr(guild, "voice_client", None)
     if player is None:
         try:
-            player = await channel.connect(cls=LuffyPlayer)
+            player = await connect_fresh_player(channel)
         except Exception as e:
             await send(f"❌ Couldn't join voice: {e}")
             return None
         player.autoplay = wavelink.AutoPlayMode.enabled if autoplay_enabled[guild.id] else wavelink.AutoPlayMode.partial
         await update_voice_status(player, VOICE_STATUS_IDLE)
-    elif getattr(player, "channel", None) != channel:
-        try:
-            await player.move_to(channel)
-        except Exception as e:
-            await send(f"❌ Couldn't move to your channel: {e}")
-            return None
-    player.home = getattr(ctx, "channel", None) or channel
+    else:
+        issue = player_health_issue(player, guild)
+        if issue is not None:
+            print(f"[Music] Reconnecting unhealthy voice player in guild {guild.id} ({issue})")
+            try:
+                player = await reconnect_player(guild, channel, home=home, old_player=player)
+            except Exception as e:
+                await send(f"❌ Couldn't reconnect voice: {e}")
+                return None
+        elif getattr(player, "channel", None) != channel:
+            try:
+                await player.move_to(channel)
+            except Exception as e:
+                await send(f"❌ Couldn't move to your channel: {e}")
+                return None
+    player.home = home
     return player
 
 
@@ -100,7 +117,11 @@ async def stay247(ctx):
     persistent_247[ctx.guild.id] = not persistent_247[ctx.guild.id]
     save_music_settings()
     on = persistent_247[ctx.guild.id]
-    extra = " I'll stay connected even with an empty queue." if on else " Normal idle auto-leave resumed."
+    extra = (
+        " I'll stay connected even with an empty queue (autoplay still pauses after 10 min alone)."
+        if on
+        else " Normal idle auto-leave resumed."
+    )
     await ctx.send(f"📻 24/7 mode turned **{'ON' if on else 'OFF'}**.{extra}")
     player: LuffyPlayer = ctx.voice_client
     if player and player.current:
@@ -205,7 +226,13 @@ async def run_search_panel(target, query: str, *, ephemeral: bool = False):
                     started = not player.playing
                     if started:
                         first = player.queue.get()
-                        await player.play(first)
+                        player, _ = await safe_start_playback(
+                            player,
+                            first,
+                            guild=interaction.guild,
+                            channel=getattr(player, "channel", None) or getattr(getattr(interaction.user, "voice", None), "channel", None),
+                            home=getattr(player, "home", None),
+                        )
                         first = None
                     pos_after = len(player.queue)
                     save_music_settings()
@@ -338,7 +365,13 @@ async def play(ctx, *, query: str):
 
             if not player.playing:
                 first = player.queue.get()
-                await player.play(first)
+                player, _ = await safe_start_playback(
+                    player,
+                    first,
+                    guild=ctx.guild,
+                    channel=getattr(player, "channel", None) or getattr(getattr(ctx.author, "voice", None), "channel", None),
+                    home=ctx.channel,
+                )
                 first = None
             save_music_settings()
     except Exception as e:
@@ -394,7 +427,13 @@ async def playnext(ctx, *, query: str):
                 )
             else:
                 first = player.queue.get()
-                await player.play(first)
+                player, _ = await safe_start_playback(
+                    player,
+                    first,
+                    guild=ctx.guild,
+                    channel=getattr(player, "channel", None) or getattr(getattr(ctx.author, "voice", None), "channel", None),
+                    home=ctx.channel,
+                )
                 first = None
             save_music_settings()
     except Exception as e:
@@ -457,7 +496,13 @@ async def _start_ambience(ctx_or_inter, preset_key: str):
                 await player.stop()
             else:
                 first = player.queue.get()
-                await player.play(first)
+                player, _ = await safe_start_playback(
+                    player,
+                    first,
+                    guild=getattr(ctx_or_inter, "guild", None),
+                    channel=getattr(player, "channel", None) or getattr(getattr(user, "voice", None), "channel", None),
+                    home=getattr(player, "home", None),
+                )
     except Exception as e:
         try:
             async with player.queue_lock:

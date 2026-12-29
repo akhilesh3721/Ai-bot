@@ -101,6 +101,8 @@ LAVALINK_NODES = parse_lavalink_nodes()
 # the password above is public knowledge to anyone in that server.
 
 MUSIC_IDLE_TIMEOUT = 300  # auto-leave after 5 min of nothing playing
+EMPTY_VC_AUTOPLAY_TIMEOUT = 600  # stop autoplay after 10 min with no human in voice
+STALE_IDLE_RECONNECT_SECONDS = 300  # refresh idle 24/7 voice session after 5 min before next play
 
 DJ_ROLE_FILE = "dj_roles.json"
 
@@ -195,6 +197,7 @@ def load_music_settings():
 _saved_settings = {}
 now_playing_views = {}              # guild_id -> active MusicControlView
 idle_disconnect_tasks = {}          # guild_id -> asyncio.Task
+empty_vc_tasks = {}                 # guild_id -> asyncio.Task (10 min empty-VC autoplay cutoff)
 
 guild_effect = defaultdict(lambda: None)  # guild_id -> active filter preset name or None
 guild_speed = defaultdict(lambda: 1.0)

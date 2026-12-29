@@ -2,8 +2,23 @@ import asyncio
 import wavelink
 
 from ..core import bot
-from .player import LuffyPlayer
+from .player import LuffyPlayer, connect_fresh_player, mark_player_needs_fresh_voice
 from .settings import LAVALINK_NODES, _saved_settings, autoplay_enabled, persistent_247
+
+
+def _mark_node_players_stale(node, reason: str):
+    """Mark any active guild voice player bound to ``node`` so the next ,play reconnects cleanly."""
+    try:
+        guilds = getattr(bot, "guilds", ()) or ()
+    except Exception:
+        return
+    for guild in guilds:
+        player = getattr(guild, "voice_client", None)
+        if player is None:
+            continue
+        pnode = getattr(player, "node", None)
+        if node is None or pnode is None or pnode is node or getattr(pnode, "identifier", None) == getattr(node, "identifier", object()):
+            mark_player_needs_fresh_voice(player, reason)
 
 
 def _make_nodes():
@@ -218,13 +233,17 @@ async def ensure_lavalink_connected() -> bool:
 async def on_wavelink_node_ready(payload: wavelink.NodeReadyEventPayload):
     global _lavalink_connected
     _lavalink_connected = True
-    print(f"✅ Lavalink node ready: {payload.node.identifier} (resumed: {payload.resumed})")
+    resumed = getattr(payload, "resumed", False)
+    if not resumed:
+        _mark_node_players_stale(payload.node, "node restarted (unresumed)")
+    print(f"✅ Lavalink node ready: {payload.node.identifier} (resumed: {resumed})")
 
 
 @bot.listen()
 async def on_wavelink_node_disconnected(payload):
     global _lavalink_connected
     _lavalink_connected = bool(_connected_nodes())
+    _mark_node_players_stale(getattr(payload, "node", None), "node disconnected")
     print("⚠️ A Lavalink node disconnected" + ("" if _lavalink_connected else " - no nodes left, will reconnect on next music command."))
 
 async def restore_music_state():
@@ -249,7 +268,7 @@ async def restore_music_state():
         if not voice_channel:
             continue
         try:
-            player = await voice_channel.connect(cls=LuffyPlayer)
+            player = await connect_fresh_player(voice_channel)
             player.autoplay = (
                 wavelink.AutoPlayMode.enabled if autoplay_enabled[guild_id] else wavelink.AutoPlayMode.partial
             )

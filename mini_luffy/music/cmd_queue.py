@@ -7,7 +7,17 @@ from ..core import bot
 from ..embeds import ACCENT_BRAND, text_embed
 from .card import refresh_now_playing, send_now_playing
 from .node import ensure_lavalink_connected
-from .player import LuffyPlayer, apply_fairplay_order, format_duration, search_track
+from .player import (
+    LuffyPlayer,
+    apply_fairplay_order,
+    cancel_empty_vc_timer,
+    connect_fresh_player,
+    format_duration,
+    player_health_issue,
+    reconnect_player,
+    safe_start_playback,
+    search_track,
+)
 from .settings import (
     autoplay_enabled,
     dj_check,
@@ -357,13 +367,19 @@ async def handle_song_request(message):
         await notice(f"{message.author.mention} ❌ Music system is unavailable right now (Lavalink is down).")
         return
 
+    cancel_empty_vc_timer(guild.id)
     player: LuffyPlayer = guild.voice_client
     try:
         if player is None:
-            player = await voice_channel.connect(cls=LuffyPlayer)
+            player = await connect_fresh_player(voice_channel)
             player.autoplay = wavelink.AutoPlayMode.enabled if autoplay_enabled[guild.id] else wavelink.AutoPlayMode.partial
-        elif player.channel != voice_channel:
-            await player.move_to(voice_channel)
+        else:
+            issue = player_health_issue(player, guild)
+            if issue is not None:
+                print(f"[Music] Reconnecting unhealthy voice player in guild {guild.id} ({issue})")
+                player = await reconnect_player(guild, voice_channel, home=message.channel, old_player=player)
+            elif player.channel != voice_channel:
+                await player.move_to(voice_channel)
     except Exception as e:
         print(f"Song request voice connect failed: {e}")
         await notice(f"{message.author.mention} ❌ Couldn't join your voice channel.")
@@ -407,7 +423,13 @@ async def handle_song_request(message):
             else:
                 refresh = False
                 first = player.queue.get()
-                await player.play(first)
+                player, _ = await safe_start_playback(
+                    player,
+                    first,
+                    guild=guild,
+                    channel=voice_channel,
+                    home=message.channel,
+                )
     except Exception as e:
         if snapshot is not None:
             saved_items, saved_mode = snapshot

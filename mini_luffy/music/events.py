@@ -5,7 +5,21 @@ import wavelink
 
 from ..core import bot
 from .card import cancel_now_playing_updates, disable_now_playing, send_now_playing
-from .player import LuffyPlayer, apply_filters, cancel_idle_disconnect, format_duration, schedule_idle_disconnect, track_requester, update_voice_status, VOICE_STATUS_IDLE
+from .player import (
+    LuffyPlayer,
+    VOICE_STATUS_IDLE,
+    apply_filters,
+    cancel_empty_vc_timer,
+    cancel_idle_disconnect,
+    format_duration,
+    has_human_listeners,
+    is_autoplay_active,
+    mark_player_needs_fresh_voice,
+    schedule_empty_vc_autoplay_stop,
+    schedule_idle_disconnect,
+    track_requester,
+    update_voice_status,
+)
 from .views import recent_tracks
 from .cmd_lyrics import stop_live
 from ..songgame import guessing_active
@@ -17,6 +31,12 @@ async def on_wavelink_track_start(payload: wavelink.TrackStartEventPayload):
     if not player:
         return
     cancel_idle_disconnect(player.guild.id)
+    player._last_idle_at = None
+    if has_human_listeners(player):
+        cancel_empty_vc_timer(player.guild.id)
+    elif is_autoplay_active(player, player.guild.id):
+        # Do not reset an existing countdown, so consecutive 3-min tracks still stop after 10 min empty.
+        schedule_empty_vc_autoplay_stop(player, reset=False)
 
     filter_task = asyncio.create_task(apply_filters(player, only_if_needed=True))
 
@@ -89,8 +109,11 @@ async def on_wavelink_track_end(payload: wavelink.TrackEndEventPayload):
     ):
         return  # loop-all will replay history; a new track_start refreshes the card
     if player.queue.is_empty and not player.playing and not player.paused:
+        player._last_idle_at = time.monotonic()
         if player.autoplay != wavelink.AutoPlayMode.enabled:
             await update_voice_status(player, VOICE_STATUS_IDLE)
+        elif not has_human_listeners(player):
+            schedule_empty_vc_autoplay_stop(player, reset=False)
         await disable_now_playing(guild_id, ended_label="ENDED", player=player)
         schedule_idle_disconnect(player)
 
@@ -144,7 +167,7 @@ async def on_wavelink_track_exception(payload: wavelink.TrackExceptionEventPaylo
             if alt is not None and not isinstance(alt, wavelink.Playlist):
                 alt.extras = {"requester": track_requester(track), "fallback": True}
                 try:
-                    await player.play(alt)
+                    await player.play(alt, paused=False)
                 except Exception:
                     try:
                         async with player.queue_lock:
@@ -164,7 +187,7 @@ async def on_wavelink_track_exception(payload: wavelink.TrackExceptionEventPaylo
                 if player.queue.mode is wavelink.QueueMode.loop:
                     player.queue.mode = wavelink.QueueMode.normal
                 next_track = player.queue.get()
-            await player.play(next_track)
+            await player.play(next_track, paused=False)
             await _notify_home(player, f"⚠️ **{title[:80]}** failed to play - skipping to **{next_track.title[:80]}**.")
         except Exception as e:
             if next_track is not None:
@@ -176,6 +199,7 @@ async def on_wavelink_track_exception(payload: wavelink.TrackExceptionEventPaylo
             print(f"[Music] Failed to recover after track exception: {e}")
             await _notify_home(player, "❌ That track failed and I couldn't start the next one.")
     else:
+        player._last_idle_at = time.monotonic()
         await _notify_home(player, f"❌ **{title[:80]}** failed to play and the queue is empty.")
         try:
             await update_voice_status(player, VOICE_STATUS_IDLE)
@@ -205,4 +229,37 @@ async def on_wavelink_track_stuck(payload: wavelink.TrackStuckEventPayload):
         await player.skip()
     except Exception as e:
         print(f"[Music] Failed to skip stuck track: {e}")
+
+
+@bot.listen()
+async def on_wavelink_websocket_closed(payload):
+    """Discord voice websocket closures (e.g. 4006 invalid session, 4009 timeout, 4015 server crash)
+    leave the player in a zombie state that looks 'connected' and 'playing' with no audio. Flag it
+    so the next ,play transparently reconnects with a fresh Discord voice session."""
+    player: LuffyPlayer = getattr(payload, "player", None)
+    if player is None:
+        return
+    code = getattr(payload, "code", None)
+    by_remote = getattr(payload, "by_remote", None)
+    reason = getattr(payload, "reason", None)
+    if code == 1000 and not by_remote:
+        return
+    guild = getattr(player, "guild", None)
+    guild_id = getattr(guild, "id", "unknown")
+    print(f"[Music] Voice websocket closed for guild {guild_id} (code={code}, by_remote={by_remote}, reason={reason!r}) — marking for fresh reconnect.")
+    mark_player_needs_fresh_voice(player, f"voice websocket closed ({code})")
+    if guild is not None and not getattr(player, "playing", False):
+        player._last_idle_at = time.monotonic()
+
+
+@bot.listen()
+async def on_wavelink_inactive_player(payload):
+    """Track when wavelink considers a player inactive (e.g. 24/7 idle) so the next ,play refreshes it."""
+    player: LuffyPlayer = payload if isinstance(payload, LuffyPlayer) else getattr(payload, "player", None)
+    if player is None:
+        return
+    player._last_idle_at = time.monotonic()
+    guild = getattr(player, "guild", None)
+    if guild is not None and is_autoplay_active(player, guild.id) and not has_human_listeners(player):
+        schedule_empty_vc_autoplay_stop(player, reset=False)
 
