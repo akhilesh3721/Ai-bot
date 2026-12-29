@@ -80,6 +80,14 @@ CONFIG_KEY_MAP = {
     "fire_anim": "ml_fire_anim",
     "warn_anim": "ml_warn_anim",
     "refresh_anim": "ml_refresh_anim",
+    # Tic-Tac-Toe Studio Glass game pack
+    "ttt_empty": "ml_ttt_empty",
+    "ttt_x": "ml_ttt_x",
+    "ttt_o": "ml_ttt_o",
+    "ttt_x_win_anim": "ml_ttt_x_win_anim",
+    "ttt_o_win_anim": "ml_ttt_o_win_anim",
+    "ttt_trophy_anim": "ml_ttt_trophy_anim",
+    "ttt_flag": "ml_ttt_flag",
 }
 
 

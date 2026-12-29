@@ -640,6 +640,61 @@ def icon_fairplay():
     return img
 
 
+def icon_ttt_empty():
+    """Minimal frosted dark-glass Tic-Tac-Toe slot with subtle rim and center pip."""
+    img = new_canvas()
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle([64, 64, 448, 448], radius=96, fill=(*OBSIDIAN, 155), outline=(148, 163, 184, 90), width=14)
+    # Soft inner specular top rim
+    d.arc([88, 88, 424, 260], 200, 340, fill=(255, 255, 255, 55), width=8)
+    # Tiny center pip for tactile alignment
+    d.ellipse([236, 236, 276, 276], fill=(226, 232, 240, 62))
+    return img
+
+
+def icon_ttt_x():
+    """Bold Studio Glass neon coral-crimson X mark for Tic-Tac-Toe."""
+    mask = Image.new("L", (S, S), 0)
+    d = ImageDraw.Draw(mask)
+    round_line(d, [(112, 112), (400, 400)], 92, 255)
+    round_line(d, [(400, 112), (112, 400)], 92, 255)
+    img = apply_gradient_mask(mask, ROSE_HI, CRIMSON, diagonal=True)
+    # Crisp inner glossy highlight strokes
+    hd = ImageDraw.Draw(img)
+    round_line(hd, [(118, 118), (394, 394)], 22, (255, 235, 240, 120))
+    round_line(hd, [(394, 118), (118, 394)], 22, (255, 235, 240, 120))
+    return img
+
+
+def icon_ttt_o():
+    """Bold Studio Glass electric cyan O ring for Tic-Tac-Toe."""
+    mask = Image.new("L", (S, S), 0)
+    d = ImageDraw.Draw(mask)
+    d.ellipse([66, 66, 446, 446], fill=255)
+    d.ellipse([154, 154, 358, 358], fill=0)
+    img = apply_gradient_mask(mask, CYAN, SKY, diagonal=True)
+    # Top-left specular arc for glassy depth
+    hd = ImageDraw.Draw(img)
+    _round_arc(hd, C, C, 146, 195, 275, 22, (235, 252, 255, 130))
+    return img
+
+
+def icon_ttt_flag():
+    """Clean frosted forfeit pennant for Tic-Tac-Toe."""
+    img = new_canvas()
+    d = ImageDraw.Draw(img)
+    # Flag pennant with Rose -> Amber gradient
+    mask = Image.new("L", (S, S), 0)
+    pd = ImageDraw.Draw(mask)
+    pd.polygon(rounded_polygon([(148, 86), (412, 144), (366, 206), (414, 278), (148, 254)], corner_r=18), fill=255)
+    flag = apply_gradient_mask(mask, ROSE_HI, AMBER, diagonal=True)
+    img.alpha_composite(flag)
+    # Pole + finial cap
+    round_line(d, [(136, 78), (136, 434)], 34, WHITE)
+    d.ellipse([110, 56, 162, 108], fill=(*GOLD_HI, 255))
+    return img
+
+
 STATIC_BUILDERS = {
     "ml_play": icon_play,
     "ml_pause": icon_pause,
@@ -681,6 +736,10 @@ STATIC_BUILDERS = {
     "ml_note": icon_note,
     "ml_timeout": icon_timeout,
     "ml_fairplay": icon_fairplay,
+    "ml_ttt_empty": icon_ttt_empty,
+    "ml_ttt_x": icon_ttt_x,
+    "ml_ttt_o": icon_ttt_o,
+    "ml_ttt_flag": icon_ttt_flag,
 }
 
 
@@ -947,6 +1006,106 @@ def anim_refresh_anim():
     return frames, 70
 
 
+def anim_ttt_x_win_anim():
+    """Animated winning X pulsing between Gold and Emerald with twinkling corner stars."""
+    frames = []
+    n_frames = 12
+    mask = Image.new("L", (S, S), 0)
+    md = ImageDraw.Draw(mask)
+    round_line(md, [(112, 112), (400, 400)], 92, 255)
+    round_line(md, [(400, 112), (112, 400)], 92, 255)
+    for f in range(n_frames):
+        theta = (f / n_frames) * math.tau
+        pulse = 0.5 + 0.5 * math.sin(theta)
+        c_top = mix(GOLD_HI, WHITE[:3], pulse * 0.45)
+        c_bot = mix(EMERALD_HI, GOLD, pulse * 0.65)
+        img = apply_gradient_mask(mask, c_top, c_bot, diagonal=True)
+        hd = ImageDraw.Draw(img)
+        round_line(hd, [(118, 118), (394, 394)], 22, (255, 255, 240, 150))
+        round_line(hd, [(394, 118), (118, 394)], 22, (255, 255, 240, 150))
+        # Twinkling accent stars at top-center and bottom-center
+        s1 = int(52 * (0.55 + 0.45 * math.sin(theta)))
+        s2 = int(42 * (0.55 + 0.45 * math.sin(theta + math.pi)))
+        if s1 > 12:
+            _four_point_star(hd, 256, 76, s1, max(4, s1 // 3), (255, 248, 196, 245))
+        if s2 > 12:
+            _four_point_star(hd, 256, 436, s2, max(4, s2 // 3), (187, 247, 208, 245))
+        frames.append(img)
+    return frames, 70
+
+
+def anim_ttt_o_win_anim():
+    """Animated winning O ring pulsing between Gold and Emerald with twinkling stars."""
+    frames = []
+    n_frames = 12
+    mask = Image.new("L", (S, S), 0)
+    md = ImageDraw.Draw(mask)
+    md.ellipse([66, 66, 446, 446], fill=255)
+    md.ellipse([154, 154, 358, 358], fill=0)
+    for f in range(n_frames):
+        theta = (f / n_frames) * math.tau
+        pulse = 0.5 + 0.5 * math.sin(theta)
+        c_top = mix(GOLD_HI, WHITE[:3], pulse * 0.45)
+        c_bot = mix(EMERALD_HI, GOLD, pulse * 0.65)
+        img = apply_gradient_mask(mask, c_top, c_bot, diagonal=True)
+        hd = ImageDraw.Draw(img)
+        _round_arc(hd, C, C, 146, 195 + f * 30, 275 + f * 30, 22, (255, 255, 235, 165))
+        # Center sparkle
+        sc = int(58 * (0.5 + 0.5 * math.sin(theta * 2)))
+        if sc > 12:
+            _four_point_star(hd, C, C, sc, max(4, sc // 3), (254, 249, 195, 245))
+        frames.append(img)
+    return frames, 70
+
+
+def anim_ttt_trophy_anim():
+    """Shimmering golden championship trophy with symmetric handles and orbiting sparkle stars."""
+    frames = []
+    n_frames = 12
+    cup_mask = Image.new("L", (S, S), 0)
+    cd = ImageDraw.Draw(cup_mask)
+    # Symmetric handles joined cleanly into the left and right walls of the bowl
+    _round_arc(cd, 150, 178, 66, 95, 265, 28, 255)
+    _round_arc(cd, 362, 178, 66, 275, 85, 28, 255)
+    # Main cup bowl (top lip + curved body)
+    cd.rounded_rectangle([136, 90, 376, 134], radius=22, fill=255)
+    cd.rounded_rectangle([146, 100, 366, 232], radius=32, fill=255)
+    cd.chord([146, 140, 366, 336], 0, 180, fill=255)
+    # Stem and pedestal base
+    cd.rounded_rectangle([226, 304, 286, 386], radius=16, fill=255)
+    cd.rounded_rectangle([160, 374, 352, 434], radius=24, fill=255)
+
+    for f in range(n_frames):
+        theta = (f / n_frames) * math.tau
+        pulse = 0.5 + 0.5 * math.sin(theta)
+        c_top = mix(GOLD_HI, (255, 252, 224), pulse * 0.65)
+        c_bot = mix(AMBER, (217, 119, 6), pulse * 0.25)
+        img = apply_gradient_mask(cup_mask, c_top, c_bot, diagonal=True)
+        # Moving specular gloss band strictly clipped to cup_mask
+        sheen = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+        sd = ImageDraw.Draw(sheen)
+        gx = 160 + int(192 * (f / n_frames))
+        sd.line([(gx, 86), (gx - 34, 326)], fill=(255, 255, 245, 95), width=28)
+        sheen_alpha = sheen.getchannel("A")
+        clipped_alpha = Image.eval(cup_mask, lambda a: a)
+        from PIL import ImageChops
+        sheen.putalpha(ImageChops.multiply(sheen_alpha, clipped_alpha))
+        img.alpha_composite(sheen)
+
+        d = ImageDraw.Draw(img)
+        # Subtle inner star emblem
+        _four_point_star(d, C, 198, 42, 14, (255, 255, 240, 220))
+        # Orbiting twinkle stars
+        s1 = int(48 * (0.45 + 0.55 * math.sin(theta)))
+        s2 = int(40 * (0.45 + 0.55 * math.sin(theta + 2.2)))
+        if s1 > 10:
+            _four_point_star(d, 418, 92, s1, max(4, s1 // 3), (254, 249, 195, 245))
+        if s2 > 10:
+            _four_point_star(d, 94, 108, s2, max(4, s2 // 3), (255, 255, 255, 235))
+        frames.append(img)
+    return frames, 75
+
+
 ANIM_BUILDERS = {
     "ml_equalizer": anim_equalizer,
     "ml_vinyl_spin": anim_vinyl_spin,
@@ -958,6 +1117,9 @@ ANIM_BUILDERS = {
     "ml_fire_anim": anim_fire_anim,
     "ml_warn_anim": anim_warn_anim,
     "ml_refresh_anim": anim_refresh_anim,
+    "ml_ttt_x_win_anim": anim_ttt_x_win_anim,
+    "ml_ttt_o_win_anim": anim_ttt_o_win_anim,
+    "ml_ttt_trophy_anim": anim_ttt_trophy_anim,
 }
 
 

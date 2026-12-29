@@ -101,6 +101,14 @@ TICTACTOE_WIN_LINES = (
     (0, 4, 8), (2, 4, 6),
 )
 
+TTT_COLOR_X = discord.Color.from_rgb(255, 77, 109)   # Matches ml_ttt_x (Rose/Crimson)
+TTT_COLOR_O = discord.Color.from_rgb(56, 224, 255)   # Matches ml_ttt_o (Electric Cyan)
+
+
+def _ttt_emojis():
+    from .config import EMOJI
+    return EMOJI
+
 
 def tictactoe_winner_line(board):
     """Returns (symbol, (a, b, c)) when won, or (None, None)."""
@@ -115,45 +123,78 @@ def tictactoe_winner(board):
     return winner
 
 
-def build_tictactoe_embed(view, guild, status=None):
+def build_tictactoe_embed(view, guild, status=None, *, outcome=None):
+    E = _ttt_emojis()
     x_member = guild.get_member(view.x_player_id) if guild else None
     o_member = guild.get_member(view.o_player_id) if guild else None
-    x_name = x_member.mention if x_member else f"<@{view.x_player_id}>"
-    o_name = o_member.mention if o_member else f"<@{view.o_player_id}>"
+    x_mention = x_member.mention if x_member else f"<@{view.x_player_id}>"
+    o_mention = o_member.mention if o_member else f"<@{view.o_player_id}>"
     moves = sum(1 for cell in view.board if cell is not None)
+
     if status is None:
         current_id = view.x_player_id if view.turn == "X" else view.o_player_id
+        current_emoji = E["ttt_x"] if view.turn == "X" else E["ttt_o"]
         current_member = guild.get_member(current_id) if guild else None
-        status = f"Turn: **{view.turn}** • {current_member.mention if current_member else f'<@{current_id}>'}"
+        status = f"{E['sparkle_anim']} Turn: {current_emoji} {current_member.mention if current_member else f'<@{current_id}>'}"
+
+    if not view.finished:
+        color = TTT_COLOR_X if view.turn == "X" else TTT_COLOR_O
+    elif outcome == "win":
+        color = ACCENT_GOLD
+    elif outcome == "draw":
+        color = ACCENT_WARN
+    else:
+        color = ACCENT_DANGER
+
+    x_wins = view.scores.get(view.x_player_id, 0)
+    o_wins = view.scores.get(view.o_player_id, 0)
+    draws = view.scores.get("draws", 0)
+    total_games = x_wins + o_wins + draws
+
+    x_label = f"{E['ttt_x']} Player X" + (f"  {E['sparkle_anim']}" if not view.finished and view.turn == "X" else "")
+    o_label = f"{E['ttt_o']} Player O" + (f"  {E['sparkle_anim']}" if not view.finished and view.turn == "O" else "")
+    if outcome == "win" and view.winner_id == view.x_player_id:
+        x_label = f"{E['crown']} {E['ttt_x']} Winner"
+    elif outcome == "win" and view.winner_id == view.o_player_id:
+        o_label = f"{E['crown']} {E['ttt_o']} Winner"
+
+    board_bar = meter_bar(moves, 9, width=9, filled="▰", empty="▱")
+    desc = f"{status}\n-# Board: `{board_bar}`  `{moves}/9`"
+    if total_games > 0:
+        desc += f"  •  Series: `{x_wins}`–`{o_wins}`" + (f" (`{draws}` draw{'s' if draws != 1 else ''})" if draws else "")
+
     embed = discord.Embed(
-        title="🎮 Tic-Tac-Toe",
-        description=status,
-        color=ACCENT_BRAND if not view.finished else ACCENT_SUCCESS,
+        title=f"{E['sparkle_anim']} Tic-Tac-Toe",
+        description=desc,
+        color=color,
     )
-    embed.set_author(name=f"ARENA  •  MOVE {moves}/9")
-    embed.add_field(name="❌ X", value=x_name, inline=True)
-    embed.add_field(name="⭕ O", value=o_name, inline=True)
-    embed.set_footer(text="Tap a square to play • Rematch unlocks when finished")
+    embed.set_author(name=f"ARENA  •  GAME {total_games + (0 if view.finished else 1)}  •  MOVE {moves}/9")
+    embed.add_field(name=x_label, value=f"{x_mention}" + (f"\n-# Wins: `{x_wins}`" if total_games > 0 else ""), inline=True)
+    embed.add_field(name=o_label, value=f"{o_mention}" + (f"\n-# Wins: `{o_wins}`" if total_games > 0 else ""), inline=True)
+    embed.set_footer(text="Tap a frosted square to play • Rematch swaps X/O and keeps score")
     return style_embed(embed)
 
 
 class TicTacToeView(LuffyPanel):
-    def __init__(self, guild_id, channel_id, x_player_id, o_player_id):
+    def __init__(self, guild_id, channel_id, x_player_id, o_player_id, *, scores=None):
         super().__init__(timeout=180)
+        E = _ttt_emojis()
         self.guild_id = guild_id
         self.channel_id = channel_id
         self.x_player_id = x_player_id
         self.o_player_id = o_player_id
+        self.scores = dict(scores) if scores is not None else {x_player_id: 0, o_player_id: 0, "draws": 0}
         self.board = [None] * 9
         self.turn = "X"
         self.message = None
         self.finished = False
+        self.winner_id = None
         self._grid_buttons = []
 
         for position in range(9):
             button = discord.ui.Button(
                 label="\u200b",
-                emoji="▫️",
+                emoji=E["ttt_empty"],
                 style=discord.ButtonStyle.secondary,
                 row=position // 3,
                 custom_id=f"ttt:{guild_id}:{channel_id}:{position}",
@@ -166,16 +207,16 @@ class TicTacToeView(LuffyPanel):
             self.add_item(button)
             self._grid_buttons.append(button)
 
-        self._forfeit_btn = discord.ui.Button(label="Forfeit", emoji="🏳️", style=discord.ButtonStyle.danger, row=3)
+        self._forfeit_btn = discord.ui.Button(label="Forfeit", emoji=E["ttt_flag"], style=discord.ButtonStyle.danger, row=3)
         self._forfeit_btn.callback = self.forfeit
         self.add_item(self._forfeit_btn)
 
-        from .config import EMOJI
-        self._rematch_btn = discord.ui.Button(label="Rematch", emoji=EMOJI["refresh_anim"], style=discord.ButtonStyle.success, row=3, disabled=True)
+        self._rematch_btn = discord.ui.Button(label="Rematch", emoji=E["refresh_anim"], style=discord.ButtonStyle.success, row=3, disabled=True)
         self._rematch_btn.callback = self.rematch
         self.add_item(self._rematch_btn)
 
-    def _finish_game(self, win_line=None):
+    def _finish_game(self, win_line=None, winner_symbol=None):
+        E = _ttt_emojis()
         self.finished = True
         key = (self.guild_id, self.channel_id)
         if TICTACTOE_GAMES.get(key) is self:
@@ -184,78 +225,104 @@ class TicTacToeView(LuffyPanel):
             btn.disabled = True
             if win_line and i in win_line:
                 btn.style = discord.ButtonStyle.success
+                if winner_symbol == "X":
+                    btn.emoji = E["ttt_x_win_anim"]
+                elif winner_symbol == "O":
+                    btn.emoji = E["ttt_o_win_anim"]
         self._forfeit_btn.disabled = True
         self._rematch_btn.disabled = False
 
     async def interaction_check(self, interaction):
+        E = _ttt_emojis()
         if interaction.guild is None or interaction.guild.id != self.guild_id or interaction.channel_id != self.channel_id:
-            await interaction.response.send_message("❌ This game belongs to another channel.", ephemeral=True)
+            await interaction.response.send_message(f"{E['cross']} This game belongs to another channel.", ephemeral=True)
             return False
         if interaction.user.id not in {self.x_player_id, self.o_player_id}:
-            await interaction.response.send_message("❌ You are not one of the players.", ephemeral=True)
+            await interaction.response.send_message(f"{E['cross']} You are not one of the players.", ephemeral=True)
             return False
         return True
 
     async def play(self, interaction, position):
+        E = _ttt_emojis()
         if self.finished:
-            await interaction.response.send_message("❌ This game has ended.", ephemeral=True)
+            await interaction.response.send_message(f"{E['cross']} This game has ended.", ephemeral=True)
             return
         expected_id = self.x_player_id if self.turn == "X" else self.o_player_id
         if interaction.user.id != expected_id:
-            await interaction.response.send_message(f"⏳ It is **{self.turn}**'s turn.", ephemeral=True)
+            turn_emoji = E["ttt_x"] if self.turn == "X" else E["ttt_o"]
+            await interaction.response.send_message(f"{E['clock']} It is {turn_emoji} **{self.turn}**'s turn.", ephemeral=True)
             return
         if self.board[position] is not None:
-            await interaction.response.send_message("❌ That square is already taken.", ephemeral=True)
+            await interaction.response.send_message(f"{E['cross']} That square is already taken.", ephemeral=True)
             return
 
         self.board[position] = self.turn
         btn = self._grid_buttons[position]
-        btn.emoji = "❌" if self.turn == "X" else "⭕"
-        btn.style = discord.ButtonStyle.primary if self.turn == "X" else discord.ButtonStyle.secondary
+        btn.emoji = E["ttt_x"] if self.turn == "X" else E["ttt_o"]
+        # Dark slate surface keeps glowing coral X and cyan O super crisp.
+        btn.style = discord.ButtonStyle.secondary
         btn.disabled = True
 
         winner, win_line = tictactoe_winner_line(self.board)
+        outcome = None
         if winner:
             winner_id = self.x_player_id if winner == "X" else self.o_player_id
+            self.winner_id = winner_id
+            self.scores[winner_id] = self.scores.get(winner_id, 0) + 1
             winner_member = interaction.guild.get_member(winner_id) if interaction.guild else None
-            status = f"🏆 {winner_member.mention if winner_member else f'<@{winner_id}>'} wins!"
-            self._finish_game(win_line=win_line)
+            win_badge = E["ttt_x"] if winner == "X" else E["ttt_o"]
+            status = f"{E['ttt_trophy_anim']} {winner_member.mention if winner_member else f'<@{winner_id}>'} ({win_badge}) wins!"
+            outcome = "win"
+            self._finish_game(win_line=win_line, winner_symbol=winner)
         elif all(self.board):
-            status = "🤝 Draw game! Rematch?"
+            self.scores["draws"] = self.scores.get("draws", 0) + 1
+            status = f"{E['fairplay']} Draw game! Run it back?"
+            outcome = "draw"
             self._finish_game()
         else:
             self.turn = "O" if self.turn == "X" else "X"
             status = None
         await interaction.response.edit_message(
-            embed=build_tictactoe_embed(self, interaction.guild, status),
+            embed=build_tictactoe_embed(self, interaction.guild, status, outcome=outcome),
             view=self,
         )
 
     async def forfeit(self, interaction):
+        E = _ttt_emojis()
         if self.finished:
-            await interaction.response.send_message("❌ This game has ended.", ephemeral=True)
+            await interaction.response.send_message(f"{E['cross']} This game has ended.", ephemeral=True)
             return
         winner_id = self.o_player_id if interaction.user.id == self.x_player_id else self.x_player_id
+        self.winner_id = winner_id
+        self.scores[winner_id] = self.scores.get(winner_id, 0) + 1
         winner = interaction.guild.get_member(winner_id) if interaction.guild else None
         self._finish_game()
         await interaction.response.edit_message(
             embed=build_tictactoe_embed(
                 self,
                 interaction.guild,
-                f"🏳️ {interaction.user.mention} forfeited • {winner.mention if winner else f'<@{winner_id}>'} wins!",
+                f"{E['ttt_flag']} {interaction.user.mention} forfeited • {E['ttt_trophy_anim']} {winner.mention if winner else f'<@{winner_id}>'} wins!",
+                outcome="forfeit",
             ),
             view=self,
         )
 
     async def rematch(self, interaction):
+        E = _ttt_emojis()
         if not self.finished:
             return
         key = (self.guild_id, self.channel_id)
         if key in TICTACTOE_GAMES:
-            await interaction.response.send_message("❌ Another game is already running in this channel.", ephemeral=True)
+            await interaction.response.send_message(f"{E['cross']} Another game is already running in this channel.", ephemeral=True)
             return
-        # Swap sides so the previous O starts as X!
-        new_view = TicTacToeView(self.guild_id, self.channel_id, self.o_player_id, self.x_player_id)
+        # Swap sides so the previous O starts as X and keep the series score!
+        new_view = TicTacToeView(
+            self.guild_id,
+            self.channel_id,
+            self.o_player_id,
+            self.x_player_id,
+            scores=self.scores,
+        )
         TICTACTOE_GAMES[key] = new_view
         self._rematch_btn.disabled = True
         await interaction.response.edit_message(view=self)
@@ -266,6 +333,7 @@ class TicTacToeView(LuffyPanel):
         self.stop()
 
     async def on_timeout(self):
+        E = _ttt_emojis()
         if self.finished:
             return
         self._finish_game()
@@ -273,7 +341,12 @@ class TicTacToeView(LuffyPanel):
         if self.message:
             try:
                 await self.message.edit(
-                    embed=build_tictactoe_embed(self, getattr(self.message, "guild", None), "⌛ Game expired due to inactivity."),
+                    embed=build_tictactoe_embed(
+                        self,
+                        getattr(self.message, "guild", None),
+                        f"{E['clock']} Game expired due to inactivity.",
+                        outcome="expired",
+                    ),
                     view=self,
                 )
             except Exception:
@@ -283,12 +356,13 @@ class TicTacToeView(LuffyPanel):
 @bot.command(name="tictactoe", aliases=["ttt"])
 @commands.guild_only()
 async def tictactoe(ctx, member: discord.Member):
+    E = _ttt_emojis()
     if member.bot or member.id == ctx.author.id:
-        await ctx.send("❌ Choose another human member to play against.")
+        await ctx.send(f"{E['cross']} Choose another human member to play against.")
         return
     key = (ctx.guild.id, ctx.channel.id)
     if key in TICTACTOE_GAMES:
-        await ctx.send("❌ A Tic-Tac-Toe game is already active in this channel.")
+        await ctx.send(f"{E['cross']} A Tic-Tac-Toe game is already active in this channel.")
         return
     view = TicTacToeView(ctx.guild.id, ctx.channel.id, ctx.author.id, member.id)
     TICTACTOE_GAMES[key] = view

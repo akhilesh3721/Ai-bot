@@ -103,6 +103,14 @@ EMOJI = {
     "fire_anim": "🔥",
     "warn_anim": "⚠️",
     "refresh_anim": "🔄",
+    # Tic-Tac-Toe Studio Glass game pack
+    "ttt_empty": "▫️",
+    "ttt_x": "❌",
+    "ttt_o": "⭕",
+    "ttt_x_win_anim": "❌",
+    "ttt_o_win_anim": "⭕",
+    "ttt_trophy_anim": "🏆",
+    "ttt_flag": "🏳️",
 }
 
 CHANNELS_FILE = "allowed_channels.json"
