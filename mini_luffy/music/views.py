@@ -1,3 +1,4 @@
+import time
 import discord
 import wavelink
 from collections import defaultdict, deque
@@ -17,12 +18,17 @@ from .card import (
 from .player import (
     LuffyPlayer,
     apply_filters,
+    cancel_empty_vc_timer,
+    cancel_idle_disconnect,
     format_duration,
     has_previous_track,
     play_previous,
     queue_duration_ms,
+    render_voice_status,
+    schedule_idle_disconnect,
     source_label,
     track_requester,
+    update_voice_status,
 )
 from .playlists import MAX_TRACKS_PER_PLAYLIST, _mutable_user_playlists, get_user_playlists, save_playlists
 from .settings import (
@@ -384,6 +390,11 @@ class FullMusicControlsView(LuffyPanel):
         save_music_settings()
         self._sync_toggles()
         player = self._player(interaction)
+        if player:
+            if persistent_247[self.guild_id]:
+                cancel_idle_disconnect(self.guild_id)
+            elif not player.playing and not player.paused:
+                schedule_idle_disconnect(player)
         await interaction.response.edit_message(embed=_build_studio_embed(self.guild_id, player), view=self)
         if player and player.current:
             await refresh_now_playing(player)
@@ -606,7 +617,7 @@ class MusicControlView(LuffyPanel):
         if not await self._dj_ok(interaction):
             return
         player = self._get_player(interaction)
-        if player is None or not player.playing:
+        if player is None or (not player.playing and not player.paused and not player.current):
             await interaction.response.send_message(f"{EMOJI['cross']} Nothing to skip.", ephemeral=True)
             return
         await interaction.response.defer(ephemeral=True)
@@ -728,6 +739,11 @@ class MusicControlView(LuffyPanel):
             await _action_failed(interaction, f"{EMOJI['cross']} Couldn't stop playback: {e}")
             return
         cancel_now_playing_updates(self.guild_id)
+        cancel_empty_vc_timer(self.guild_id)
+        player._last_idle_at = time.monotonic()
+        await update_voice_status(player, render_voice_status(player, idle=True))
+        if not persistent_247[self.guild_id]:
+            schedule_idle_disconnect(player)
         self._now_playing_disabled = True
         self._last_track = last_track
         for child in self.controls:

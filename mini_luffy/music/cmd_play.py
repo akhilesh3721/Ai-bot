@@ -1,3 +1,4 @@
+import re
 import discord
 import wavelink
 from discord.ext import commands
@@ -12,6 +13,7 @@ from .player import (
     VOICE_STATUS_IDLE,
     apply_fairplay_order,
     cancel_empty_vc_timer,
+    cancel_idle_disconnect,
     connect_fresh_player,
     format_duration,
     player_health_issue,
@@ -19,6 +21,7 @@ from .player import (
     reconnect_player,
     render_voice_status,
     safe_start_playback,
+    schedule_idle_disconnect,
     search_track,
     search_tracks,
     source_label,
@@ -83,6 +86,15 @@ async def ensure_voice(ctx, *, notify=None) -> LuffyPlayer | None:
     return player
 
 
+def _upper_preserve_emojis(text: str) -> str:
+    """Uppercase plain text while keeping case-sensitive Discord custom emoji tags intact."""
+    return re.sub(
+        r"(<a?:[A-Za-z0-9_]+:\d+>)|([^<]+|<)",
+        lambda m: m.group(1) if m.group(1) else m.group(2).upper(),
+        str(text or ""),
+    )
+
+
 def _queued_track_embed(track, *, heading, position=None, eta_ms=None, requester=None):
     is_stream = bool(getattr(track, "is_stream", False))
     dur = "Live" if is_stream else format_duration(getattr(track, "length", 0) or 0)
@@ -92,7 +104,7 @@ def _queued_track_embed(track, *, heading, position=None, eta_ms=None, requester
         description=f"### {safe_md_link(getattr(track, 'title', 'Unknown'), getattr(track, 'uri', None), 80)}\n-# {author}  •  `{dur}`  •  {src}",
         color=ACCENT_MUSIC,
     )
-    embed.set_author(name=heading.upper())
+    embed.set_author(name=_upper_preserve_emojis(heading))
     if position is not None:
         embed.add_field(name="Position", value=f"`#{position}`", inline=True)
     if eta_ms is not None and eta_ms > 0:
@@ -125,8 +137,13 @@ async def stay247(ctx):
     )
     await ctx.send(f"{EMOJI['radio']} 24/7 mode turned **{'ON' if on else 'OFF'}**.{extra}")
     player: LuffyPlayer = ctx.voice_client
-    if player and player.current:
-        await refresh_now_playing(player)
+    if player:
+        if on:
+            cancel_idle_disconnect(ctx.guild.id)
+        elif not player.playing and not player.paused:
+            schedule_idle_disconnect(player)
+        if player.current:
+            await refresh_now_playing(player)
 
 
 async def run_search_panel(target, query: str, *, ephemeral: bool = False):
@@ -224,23 +241,25 @@ async def run_search_panel(target, query: str, *, ephemeral: bool = False):
                         await player.queue.put_wait(track)
                     if fairplay_enabled[interaction.guild.id]:
                         apply_fairplay_order(player)
-                    started = not player.playing
+                    started = not (player.playing or player.paused)
                     if started:
                         first = player.queue.get()
-                        player, _ = await safe_start_playback(
-                            player,
-                            first,
-                            guild=interaction.guild,
-                            channel=getattr(player, "channel", None) or getattr(getattr(interaction.user, "voice", None), "channel", None),
-                            home=getattr(player, "home", None),
-                        )
-                        first = None
                     pos_after = len(player.queue)
-                    save_music_settings()
+                if started and first is not None:
+                    player, _ = await safe_start_playback(
+                        player,
+                        first,
+                        guild=interaction.guild,
+                        channel=getattr(player, "channel", None) or getattr(getattr(interaction.user, "voice", None), "channel", None),
+                        home=getattr(player, "home", None),
+                    )
+                    first = None
+                save_music_settings()
             except Exception as e:
                 if first is not None:
                     try:
-                        player.queue.put_at(0, first)
+                        async with player.queue_lock:
+                            player.queue.put_at(0, first)
                     except Exception:
                         pass
                 print(f"[Music] SearchSelect queueing failed: {e!r}")
@@ -400,19 +419,21 @@ async def play(ctx, *, query: str):
 
             if not player.playing and not player.paused:
                 first = player.queue.get()
-                player, _ = await safe_start_playback(
-                    player,
-                    first,
-                    guild=ctx.guild,
-                    channel=getattr(player, "channel", None) or getattr(getattr(ctx.author, "voice", None), "channel", None),
-                    home=ctx.channel,
-                )
-                first = None
-            save_music_settings()
+        if first is not None:
+            player, _ = await safe_start_playback(
+                player,
+                first,
+                guild=ctx.guild,
+                channel=getattr(player, "channel", None) or getattr(getattr(ctx.author, "voice", None), "channel", None),
+                home=ctx.channel,
+            )
+            first = None
+        save_music_settings()
     except Exception as e:
         if first is not None:
             try:
-                player.queue.put_at(0, first)
+                async with player.queue_lock:
+                    player.queue.put_at(0, first)
             except Exception:
                 pass
         print(f"[Music] play() failed: {e}")
@@ -463,14 +484,6 @@ async def playnext(ctx, *, query: str):
                 )
             else:
                 first = player.queue.get()
-                player, _ = await safe_start_playback(
-                    player,
-                    first,
-                    guild=ctx.guild,
-                    channel=getattr(player, "channel", None) or getattr(getattr(ctx.author, "voice", None), "channel", None),
-                    home=ctx.channel,
-                )
-                first = None
                 reply_embed = _queued_track_embed(
                     result,
                     heading=f"{EMOJI['playbuttton']} Added to Queue — Playing Now",
@@ -478,11 +491,21 @@ async def playnext(ctx, *, query: str):
                     eta_ms=None,
                     requester=ctx.author.display_name,
                 )
-            save_music_settings()
+        if first is not None:
+            player, _ = await safe_start_playback(
+                player,
+                first,
+                guild=ctx.guild,
+                channel=getattr(player, "channel", None) or getattr(getattr(ctx.author, "voice", None), "channel", None),
+                home=ctx.channel,
+            )
+            first = None
+        save_music_settings()
     except Exception as e:
         if first is not None:
             try:
-                player.queue.put_at(0, first)
+                async with player.queue_lock:
+                    player.queue.put_at(0, first)
             except Exception:
                 pass
         print(f"[Music] playnext() failed: {e}")
@@ -528,31 +551,30 @@ async def _start_ambience(ctx_or_inter, preset_key: str):
         await notify(f"{EMOJI['cross']} Couldn't find ambience for **{preset_key}**.")
         return
     result.extras = {"requester": f"{user.display_name} (ambience)"}
+    saved_items, saved_mode = [], None
     try:
         async with player.queue_lock:
             saved_items = list(player.queue)
             saved_mode = player.queue.mode
             player.queue.reset()
-            await player.queue.put_wait(result)
             player.queue.mode = wavelink.QueueMode.loop
-            if player.playing:
-                await player.stop()
-            else:
-                first = player.queue.get()
-                player, _ = await safe_start_playback(
-                    player,
-                    first,
-                    guild=getattr(ctx_or_inter, "guild", None),
-                    channel=getattr(player, "channel", None) or getattr(getattr(user, "voice", None), "channel", None),
-                    home=getattr(player, "home", None),
-                )
+        # Start the ambience track immediately whether the player was playing, paused, or idle.
+        player, _ = await safe_start_playback(
+            player,
+            result,
+            guild=getattr(ctx_or_inter, "guild", None),
+            channel=getattr(player, "channel", None) or getattr(getattr(user, "voice", None), "channel", None),
+            home=getattr(player, "home", None),
+        )
+        save_music_settings()
     except Exception as e:
         try:
             async with player.queue_lock:
                 player.queue.clear()
                 for queued in saved_items:
                     player.queue.put(queued)
-                player.queue.mode = saved_mode
+                if saved_mode is not None:
+                    player.queue.mode = saved_mode
         except Exception:
             pass
         print(f"[Music] ambience() failed: {e!r}")

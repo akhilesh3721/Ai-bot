@@ -1,3 +1,4 @@
+import time
 import discord
 import wavelink
 from discord.ext import commands
@@ -21,6 +22,7 @@ from .player import (
     has_human_listeners,
     render_voice_status,
     schedule_empty_vc_autoplay_stop,
+    schedule_idle_disconnect,
     update_voice_status,
 )
 from .settings import (
@@ -47,7 +49,7 @@ async def skip(ctx):
     if not await dj_check(ctx):
         return
     player: LuffyPlayer = ctx.voice_client
-    if player is None or not player.playing:
+    if player is None or (not player.playing and not player.paused and not player.current):
         await ctx.send(f"{EMOJI['cross']} Nothing is playing.")
         return
     try:
@@ -64,7 +66,7 @@ async def pause(ctx):
     if not await dj_check(ctx):
         return
     player: LuffyPlayer = ctx.voice_client
-    if player is None or not player.playing or player.paused:
+    if player is None or not player.current or player.paused:
         await ctx.send(f"{EMOJI['cross']} Nothing is playing.")
         return
     try:
@@ -122,7 +124,12 @@ async def leave(ctx):
                 player.queue.put(queued)
             player.queue.mode = saved_mode
         persistent_247[ctx.guild.id] = previous_247
-        await update_voice_status(player, VOICE_STATUS_IDLE)
+        restore_status = (
+            render_voice_status(player, track=player.current)
+            if getattr(player, "current", None)
+            else render_voice_status(player, idle=True)
+        )
+        await update_voice_status(player, restore_status)
         await ctx.send(f"{EMOJI['cross']} Couldn't disconnect: {e}")
         return
     cancel_idle_disconnect(ctx.guild.id)
@@ -261,7 +268,11 @@ async def stop(ctx):
         return
     cancel_now_playing_updates(ctx.guild.id)
     cancel_empty_vc_timer(ctx.guild.id)
+    player._last_idle_at = time.monotonic()
+    await update_voice_status(player, render_voice_status(player, idle=True))
     await disable_now_playing(ctx.guild.id, ended_label="STOPPED", player=player)
+    if not persistent_247[ctx.guild.id]:
+        schedule_idle_disconnect(player)
     await ctx.send(f"{EMOJI['disabled']} Stopped and cleared the queue.")
 
 

@@ -270,25 +270,28 @@ async def _queue_playlist_tracks(ctx_or_inter, name, tracks, *, reply_ephemeral=
 
     added = 0
     was_playing = False
+    first = None
     saved_items, saved_mode = [], None
     try:
         async with player.queue_lock:
-            was_playing = bool(player.playing)
+            was_playing = bool(player.playing or player.paused)
             saved_items = list(player.queue)
             saved_mode = player.queue.mode
             added = await player.queue.put_wait(loaded)
             if fairplay_enabled[guild.id]:
                 apply_fairplay_order(player)
-            if not player.playing:
+            if not was_playing:
                 first = player.queue.get()
-                player, _ = await safe_start_playback(
-                    player,
-                    first,
-                    guild=guild,
-                    channel=getattr(player, "channel", None) or getattr(getattr(user, "voice", None), "channel", None),
-                    home=getattr(player, "home", None),
-                )
-            save_music_settings()
+        if first is not None:
+            player, _ = await safe_start_playback(
+                player,
+                first,
+                guild=guild,
+                channel=getattr(player, "channel", None) or getattr(getattr(user, "voice", None), "channel", None),
+                home=getattr(player, "home", None),
+            )
+            first = None
+        save_music_settings()
     except Exception as e:
         if added:
             try:

@@ -311,8 +311,12 @@ async def _launch_session(interaction: discord.Interaction, state: dict, view: "
 
     replace = bool(state.get("replace", True))
     started = False
+    first = None
+    saved_items, saved_mode = [], None
     try:
         async with player.queue_lock:
+            saved_items = list(player.queue)
+            saved_mode = player.queue.mode
             if replace:
                 player.queue.reset()
             for t in tracks:
@@ -323,16 +327,26 @@ async def _launch_session(interaction: discord.Interaction, state: dict, view: "
             should_start_now = replace or (not player.playing and not player.paused)
             if should_start_now:
                 first = player.queue.get()
-                player, _ = await safe_start_playback(
-                    player,
-                    first,
-                    guild=guild,
-                    channel=getattr(player, "channel", None) or getattr(getattr(interaction.user, "voice", None), "channel", None),
-                    home=interaction.channel,
-                )
-                started = True
+        if first is not None:
+            player, _ = await safe_start_playback(
+                player,
+                first,
+                guild=guild,
+                channel=getattr(player, "channel", None) or getattr(getattr(interaction.user, "voice", None), "channel", None),
+                home=interaction.channel,
+            )
+            started = True
         save_music_settings()
     except Exception as e:
+        try:
+            async with player.queue_lock:
+                player.queue.clear()
+                for queued in saved_items:
+                    player.queue.put(queued)
+                if saved_mode is not None:
+                    player.queue.mode = saved_mode
+        except Exception:
+            pass
         print(f"[Session] launch failed: {e!r}")
         await notify(f"{EMOJI['cross']} Couldn't start session: {e}")
         return

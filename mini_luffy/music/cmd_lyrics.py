@@ -402,7 +402,10 @@ class FullLyricsView(LuffyPanel):
             await interaction.response.edit_message(embed=self.embed, view=self)
         except Exception:
             try:
-                await interaction.response.send_message(f"{EMOJI['cross']} Couldn't update the lyrics card.", ephemeral=True)
+                if interaction.response.is_done():
+                    await interaction.followup.send(f"{EMOJI['cross']} Couldn't update the lyrics card.", ephemeral=True)
+                else:
+                    await interaction.response.send_message(f"{EMOJI['cross']} Couldn't update the lyrics card.", ephemeral=True)
             except Exception:
                 pass
 
@@ -428,13 +431,14 @@ def stop_live(guild_id: int):
 def start_live(guild_id, player, track, message, embed, lyrics_data, view):
     """Re-renders the focus snippet + compact progress strip as the song plays."""
     stop_live(guild_id)
+    from .player import _same_track
 
     async def _run():
         last, failures = None, 0
         try:
             while True:
                 await asyncio.sleep(LIVE_INTERVAL)
-                if getattr(player, "current", None) is not track or not getattr(player, "connected", False):
+                if not _same_track(getattr(player, "current", None), track) or not getattr(player, "connected", False):
                     break
                 if getattr(player, "paused", False):
                     continue
@@ -529,8 +533,9 @@ async def _send_lyrics(target, query: str = None, *, ephemeral: bool = False, qu
             await send_msg(f"{EMOJI['cross']} Couldn't find lyrics for **{heading[:80]}**. Try `,lyrics <artist - song>`.")
         return
 
+    from .player import _same_track
     if live_track is not None:
-        if player.current is not live_track:
+        if not _same_track(getattr(player, "current", None), live_track):
             if not quiet_missing:
                 await send_msg(f"{EMOJI['arrowright']} The song changed while I was looking that up — try again.")
             return
@@ -566,15 +571,19 @@ async def _send_lyrics(target, query: str = None, *, ephemeral: bool = False, qu
 
 async def send_auto_lyrics(player: LuffyPlayer, track):
     """Silently post live synced lyrics when Auto Lyrics is toggled ON in Studio Deck."""
+    from .player import _same_track
+    from .settings import auto_lyrics_enabled
     home = getattr(player, "home", None)
     if home is None or track is None or getattr(track, "is_stream", False):
         return
-    if getattr(player, "current", None) is not track:
+    if not _same_track(getattr(player, "current", None), track):
         return
     try:
         # Small pause so Now Playing posts cleanly right above the live lyrics card.
         await asyncio.sleep(1.0)
-        if getattr(player, "current", None) is not track:
+        if not auto_lyrics_enabled.get(player.guild.id):
+            return
+        if not _same_track(getattr(player, "current", None), track):
             return
         target = type("_AutoCtx", (), {"guild": player.guild, "send": home.send})()
         await _send_lyrics(target, query=None, ephemeral=False, quiet_missing=True)

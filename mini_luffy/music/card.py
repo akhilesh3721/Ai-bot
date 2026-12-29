@@ -781,13 +781,16 @@ def schedule_now_playing_updates(player: LuffyPlayer):
     cancel_now_playing_updates(guild_id)
 
     async def _updater():
+        from .player import _same_track
         failures = 0
         expected = player.current
         while True:
             await asyncio.sleep(CARD_UPDATE_INTERVAL)
+            if not getattr(player, "connected", False):
+                return
             if player.paused:
                 continue
-            if not player.playing or not player.current or player.current is not expected:
+            if not player.playing or not player.current or not _same_track(player.current, expected):
                 return
             try:
                 await _render_card_edit(now_playing_views.get(guild_id), player)

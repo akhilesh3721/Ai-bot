@@ -98,6 +98,9 @@ async def on_wavelink_track_end(payload: wavelink.TrackEndEventPayload):
     player: LuffyPlayer = payload.player
     if not player:
         return
+    reason = str(getattr(payload, "reason", "") or "").lower()
+    if reason == "replaced":
+        return  # track swap (playnext, ambience, SoundCloud fallback) — don't flash ENDED or schedule idle leave
     guild_id = player.guild.id
     cancel_now_playing_updates(guild_id)
     stop_live(guild_id)
@@ -159,10 +162,17 @@ async def on_wavelink_track_exception(payload: wavelink.TrackExceptionEventPaylo
 
     # YouTube often refuses server IPs ("This video requires login"). Instead of dropping the song,
     # find the same song on SoundCloud once and play that.
+    from .player import _same_track
     if not _is_fallback(track):
         try:
             query = f"{title} {getattr(track, 'author', '') or ''}".strip()
             found = await asyncio.wait_for(wavelink.Playable.search(query, source="scsearch"), timeout=12)
+            # Re-check after awaiting search so we never hijack a track the user switched to or stopped.
+            if not getattr(player, "connected", False):
+                return
+            cur = getattr(player, "current", None)
+            if cur is not None and not _same_track(cur, track):
+                return
             alt = None
             if found and not isinstance(found, wavelink.Playlist):
                 if isinstance(found, (list, tuple)):
@@ -185,6 +195,8 @@ async def on_wavelink_track_exception(payload: wavelink.TrackExceptionEventPaylo
         except Exception as e:
             print(f"[Music] SoundCloud fallback failed: {e!r}")
 
+    if not getattr(player, "connected", False):
+        return
     if not player.queue.is_empty:
         next_track = None
         try:

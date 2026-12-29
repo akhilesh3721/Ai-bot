@@ -1,8 +1,18 @@
 import asyncio
+import time
 import wavelink
 
 from ..core import bot
-from .player import LuffyPlayer, connect_fresh_player, mark_player_needs_fresh_voice
+from .player import (
+    LuffyPlayer,
+    apply_filters,
+    connect_fresh_player,
+    has_human_listeners,
+    mark_player_needs_fresh_voice,
+    render_voice_status,
+    schedule_empty_vc_autoplay_stop,
+    update_voice_status,
+)
 from .settings import LAVALINK_NODES, _saved_settings, autoplay_enabled, persistent_247
 
 
@@ -102,6 +112,15 @@ async def switch_player_node(player: LuffyPlayer):
     current_node = getattr(player, "node", None)
     old_id = getattr(current_node, "identifier", "unknown")
     if len(_connected_nodes()) < 2:
+        try:
+            disconnected = [
+                n for n in wavelink.Pool.nodes.values()
+                if n.status is not wavelink.NodeStatus.CONNECTED
+            ]
+            if disconnected:
+                await asyncio.wait_for(wavelink.Pool.reconnect(), timeout=10)
+        except Exception:
+            pass
         await _connect_all(skip_known=True)
     target = best_connected_node(exclude=current_node)
     if target is None:
@@ -137,13 +156,16 @@ async def switch_player_node(player: LuffyPlayer):
     if channel is None:
         return False, f"Couldn't switch from `{old_id}` — not in a voice channel."
     try:
-        await player.disconnect()
+        await player.disconnect(force=True)
+    except TypeError:
+        try:
+            await player.disconnect()
+        except Exception:
+            pass
     except Exception:
         pass
-    try:
-        new_player = await channel.connect(cls=LuffyPlayer, self_deaf=True)
-    except TypeError:
-        new_player = await channel.connect(cls=LuffyPlayer)
+    await asyncio.sleep(0.35)
+    new_player = await connect_fresh_player(channel)
     new_player.home = home
     if saved_mode is not None:
         new_player.queue.mode = saved_mode
@@ -155,6 +177,10 @@ async def switch_player_node(player: LuffyPlayer):
         await new_player.set_volume(vol)
     except Exception:
         pass
+    try:
+        await apply_filters(new_player, only_if_needed=True)
+    except Exception as e:
+        print(f"[Music] Reapply filters after node switch failed: {e!r}")
     if track is not None:
         await new_player.play(track, start=0 if is_stream else position, paused=was_paused)
     active_id = getattr(getattr(new_player, "node", None), "identifier", new_id)
@@ -272,6 +298,10 @@ async def restore_music_state():
             player.autoplay = (
                 wavelink.AutoPlayMode.enabled if autoplay_enabled[guild_id] else wavelink.AutoPlayMode.partial
             )
+            player._last_idle_at = time.monotonic()
+            await update_voice_status(player, render_voice_status(player, idle=True))
+            if autoplay_enabled[guild_id] and not has_human_listeners(player):
+                schedule_empty_vc_autoplay_stop(player, reset=False)
             print(f"🔁 Restored 24/7 voice connection for guild {guild_id} (queue was not restored - re-play as needed)")
         except Exception as e:
             print(f"Failed to reconnect for 24/7 restore in guild {guild_id}: {e}")

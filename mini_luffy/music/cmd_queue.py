@@ -163,18 +163,19 @@ async def handle_song_request(message):
                     return
             if fairplay_enabled[guild.id]:
                 apply_fairplay_order(player)
-            if player.playing:
+            if player.playing or player.paused:
                 refresh = True
             else:
                 refresh = False
                 first = player.queue.get()
-                player, _ = await safe_start_playback(
-                    player,
-                    first,
-                    guild=guild,
-                    channel=voice_channel,
-                    home=message.channel,
-                )
+        if not refresh:
+            player, _ = await safe_start_playback(
+                player,
+                first,
+                guild=guild,
+                channel=voice_channel,
+                home=message.channel,
+            )
     except Exception as e:
         if snapshot is not None:
             saved_items, saved_mode = snapshot

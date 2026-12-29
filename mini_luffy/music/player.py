@@ -85,6 +85,7 @@ async def play_previous(player):
     if queue is None or history is None or len(history) == 0:
         return False, "No previous track found in history."
     original = list(history)
+    original_mode = getattr(queue, "mode", None)
     current = getattr(player, "current", None)
     items = list(original)
     if current is not None and items and (items[-1] is current or items[-1] == current):
@@ -108,6 +109,8 @@ async def play_previous(player):
                 history.put(t)
             if len(queue) and list(queue)[0] is previous:
                 queue.delete(0)
+            if original_mode is not None:
+                queue.mode = original_mode
         except Exception:
             pass
 
@@ -130,9 +133,7 @@ async def play_previous(player):
             first = queue.get()
             await player.play(first)
     except Exception as e:
-        async def _undo():
-            _rollback()
-        await _under_lock(_undo)
+        await _under_lock(_rollback)
         return False, f"Couldn't play the previous track: {e}"
     title = str(getattr(previous, "title", None) or "Unknown track")[:100]
     return True, f"Playing previous track: **{title}**"
@@ -435,8 +436,9 @@ def player_health_issue(player: LuffyPlayer | None, guild=None) -> str | None:
     vs = getattr(player, "_voice_state", None)
     if isinstance(vs, dict):
         voice = vs.get("voice")
-        if isinstance(voice, dict):
-            if not voice.get("session_id") or not voice.get("endpoint") or not voice.get("token"):
+        if isinstance(voice, dict) and voice:
+            sid = voice.get("session_id") or voice.get("sessionId")
+            if not sid or not voice.get("endpoint") or not voice.get("token"):
                 return "missing lavalink voice credentials"
 
     if not getattr(player, "playing", False) and not getattr(player, "paused", False):
@@ -486,6 +488,14 @@ async def reconnect_player(guild, channel, home=None, *, old_player: LuffyPlayer
             saved_volume = 100
         if saved_home is None:
             saved_home = getattr(old_player, "home", None)
+
+        if getattr(guild, "id", None) is not None:
+            cancel_idle_disconnect(guild.id)
+            try:
+                from .card import cancel_now_playing_updates
+                cancel_now_playing_updates(guild.id)
+            except Exception:
+                pass
 
         try:
             await old_player.disconnect(force=True)
@@ -584,6 +594,15 @@ def _schedule_playback_watchdog(player: LuffyPlayer, track, *, guild, channel):
             print(f"[Music] Silent/stalled playback detected on '{title}' (pos={pos}ms) — reconnecting voice session.")
             from .node import ensure_lavalink_connected
             await ensure_lavalink_connected()
+            # Re-check state after awaiting reconnect so a pause/skip/leave mid-wait isn't overwritten.
+            if getattr(guild, "voice_client", None) is not player:
+                return
+            if not _same_track(getattr(player, "current", None), track):
+                return
+            if getattr(player, "paused", False) or not has_human_listeners(player):
+                return
+            if int(getattr(player, "position", 0) or 0) > 500:
+                return
             target_channel = getattr(player, "channel", None) or channel
             new_player = await reconnect_player(guild, target_channel, home=getattr(player, "home", None), old_player=player)
             new_player._auto_recovered_track_key = track_key
