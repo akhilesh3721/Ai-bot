@@ -13,14 +13,14 @@ MODE_META = {
     "cook": (
         f"{EMOJI['fire_anim']} Cook Mode: ON",
         "Roasting + total chaos engaged. Mention or reply to me and I will cook you.\n"
-        "Switch back with `{p}normal`, or cool off with `{p}chill`.",
+        "Switch back with `{p}mode normal`, or cool off with `{p}mode chill`.",
         ACCENT_COOK,
         "PERSONALITY  •  HIGH CHAOS",
     ),
     "chill": (
         "🌿 Chill Mode: ON",
         "no stress, no rush, everything's fine. mention me or reply whenever.\n"
-        "`{p}cook` for spice again, `{p}normal` to reset.",
+        "`{p}mode cook` for spice again, `{p}mode normal` to reset.",
         ACCENT_CHILL,
         "PERSONALITY  •  RELAXED",
     ),
@@ -71,29 +71,22 @@ async def _set_ai_mode(ctx, mode):
     await ctx.send(embed=embed)
 
 
-@bot.command(name="cook")
-async def cook_cmd(ctx):
-    await _set_ai_mode(ctx, "cook")
-
-
-@bot.command(name="chill")
-async def chill_cmd(ctx):
-    await _set_ai_mode(ctx, "chill")
-
-
-@bot.command(name="normal")
-async def normal_cmd(ctx):
-    await _set_ai_mode(ctx, "normal")
-
-
 @bot.command(name="mode")
-async def mode_cmd(ctx):
+async def mode_cmd(ctx, choice: str = None):
+    if choice is not None:
+        normalized = choice.strip().lower()
+        if normalized not in MODE_META:
+            p = _ctx_prefix(ctx)
+            await ctx.send(f"❌ Unknown mode. Use `{p}mode cook`, `{p}mode chill`, or `{p}mode normal`.")
+            return
+        await _set_ai_mode(ctx, normalized)
+        return
     current = ai_modes.get(mode_key(ctx.guild, ctx.author), "normal")
     p = _ctx_prefix(ctx)
-    title, _, color, eyebrow = MODE_META.get(current, MODE_META["normal"])
+    _, _, color, eyebrow = MODE_META.get(current, MODE_META["normal"])
     embed = discord.Embed(
         title=f"{EMOJI['settings']} AI Mode: {current.title()}",
-        description=f"Switch personalities with `{p}cook`, `{p}chill`, or `{p}normal`.",
+        description=f"Switch personalities with `{p}mode cook`, `{p}mode chill`, or `{p}mode normal`.",
         color=color,
     )
     embed.set_author(name=eyebrow)

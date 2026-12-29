@@ -223,7 +223,7 @@ async def on_wavelink_track_stuck(payload: wavelink.TrackStuckEventPayload):
     print(f"[Music] Track stuck: {title} (threshold {threshold}ms, node={snap['id']}{cpu_bit})")
     await _notify_home(
         player,
-        f"⚠️ **{title[:80]}** got stuck on `{snap['id']}` — skipping... (Try `,fixaudio` if it keeps stuttering.)",
+        f"⚠️ **{title[:80]}** got stuck on `{snap['id']}` — skipping...",
     )
     try:
         await player.skip()

@@ -17,14 +17,13 @@ FEATURES = [
     "aigate",          # AI lock: ,aicode ,unlockai ,lockai ,ailist (owner unlocks AI per server)
     "general",         # ping, setprefix, memory, block list, stats, leaveall...
     "help",
-    "ai_modes",        # ,cook / ,chill / ,normal
+    "ai_modes",        # ,mode [cook|chill|normal]
     "games",           # 8ball, roast, ship, tictactoe
     "moderation",      # ,timeout ,warn ,kick ,ban ,purge ,lock ... (cases/log in modcases, panel in modpanel)
     "modpanel",
     "music.events",    # lavalink listeners (also pulls in every music module)
     "music.cmd_play",
     "music.cmd_controls",
-    "music.cmd_effects",
     "music.cmd_queue",
     "music.cmd_lyrics",  # ,lyrics - live-synced lyrics card
     "music.playlists",

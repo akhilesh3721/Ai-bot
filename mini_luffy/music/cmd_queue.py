@@ -2,9 +2,8 @@ import discord
 import wavelink
 from discord.ext import commands
 
-from ..config import EMOJI, OWNER_ID
 from ..core import bot
-from ..embeds import ACCENT_BRAND, text_embed
+from ..embeds import text_embed
 from .card import refresh_now_playing, send_now_playing
 from .node import ensure_lavalink_connected
 from .player import (
@@ -21,23 +20,13 @@ from .player import (
 from .settings import (
     autoplay_enabled,
     dj_check,
-    dj_roles,
     fairplay_enabled,
-    save_dj_roles,
-    save_music_settings,
-    save_songrequest_channels,
-    songrequest_channels,
 )
-from .views import _build_track_info_embed
 
 
 def _clip(value, limit):
     value = str(value or "")
     return value if len(value) <= limit else value[: max(0, limit - 1)] + "…"
-
-
-def _track_title(track, limit=200):
-    return _clip(getattr(track, "title", None) or "Unknown", limit)
 
 
 @bot.command()
@@ -70,47 +59,6 @@ async def seek(ctx, time_str: str):
     await refresh_now_playing(player)
 
 
-async def _seek_relative(ctx, seconds, direction):
-    if not await dj_check(ctx):
-        return
-    player: LuffyPlayer = ctx.voice_client
-    if player is None or not player.current:
-        await ctx.send("❌ Nothing is playing.")
-        return
-    if getattr(player.current, "is_stream", False):
-        await ctx.send("❌ Can't seek on a live stream.")
-        return
-    if seconds <= 0 or seconds > 3600:
-        await ctx.send("❌ Seconds must be between 1 and 3600.")
-        return
-
-    delta_ms = seconds * 1000 * direction
-    target_ms = max(0, player.position + delta_ms)
-    duration_ms = getattr(player.current, "length", 0) or 0
-    if direction > 0 and duration_ms:
-        target_ms = min(target_ms, max(0, duration_ms - 250))
-    try:
-        await player.seek(target_ms)
-    except Exception as e:
-        await ctx.send(f"❌ Couldn't seek: {e}")
-        return
-    action = "Rewound" if direction < 0 else "Forwarded"
-    await ctx.send(f"{'⏪' if direction < 0 else '⏩'} {action} **{seconds}s** to **{format_duration(target_ms)}**.")
-    await refresh_now_playing(player)
-
-
-@bot.command(aliases=["back"])
-@commands.guild_only()
-async def rewind(ctx, seconds: int = 10):
-    await _seek_relative(ctx, seconds, -1)
-
-
-@bot.command(aliases=["ff"])
-@commands.guild_only()
-async def forward(ctx, seconds: int = 10):
-    await _seek_relative(ctx, seconds, 1)
-
-
 def parse_seek_time(time_str):
     if not isinstance(time_str, str):
         return None
@@ -132,210 +80,6 @@ def parse_seek_time(time_str):
             return None
         return parts[0] * 3600 + parts[1] * 60 + parts[2]
     return None
-
-
-@bot.command()
-@commands.guild_only()
-async def replay(ctx):
-    if not await dj_check(ctx):
-        return
-    player: LuffyPlayer = ctx.voice_client
-    if player is None or not player.current:
-        await ctx.send("❌ Nothing is playing.")
-        return
-    try:
-        await player.seek(0)
-    except Exception as e:
-        await ctx.send(f"❌ Couldn't replay: {e}")
-        return
-    await ctx.send("🔁 Replaying from `0:00`.")
-    await refresh_now_playing(player)
-
-
-@bot.command()
-@commands.guild_only()
-async def grab(ctx):
-    player: LuffyPlayer = ctx.voice_client
-    if player is None or not player.current:
-        await ctx.send("❌ Nothing is playing.")
-        return
-    embed = _build_track_info_embed(player, player.current, heading="📌 Grabbed Track")
-    embed.set_author(name="SAVED LINK & DETAILS")
-    await ctx.send(embed=embed)
-
-
-@bot.command()
-@commands.guild_only()
-async def trackinfo(ctx):
-    player: LuffyPlayer = ctx.voice_client
-    if player is None or not player.current:
-        await ctx.send("❌ Nothing is playing.")
-        return
-    embed = _build_track_info_embed(player, player.current, heading=f"{EMOJI['vinyl']} Current Track")
-    embed.set_author(name="TRACK INSPECTOR")
-    await ctx.send(embed=embed)
-
-
-@bot.command()
-@commands.guild_only()
-async def fairplay(ctx):
-    if not await dj_check(ctx):
-        return
-    previous = fairplay_enabled[ctx.guild.id]
-    fairplay_enabled[ctx.guild.id] = not previous
-    player: LuffyPlayer = ctx.voice_client
-    if fairplay_enabled[ctx.guild.id] and player and hasattr(player, "queue_lock"):
-        try:
-            async with player.queue_lock:
-                apply_fairplay_order(player)
-        except Exception as e:
-            fairplay_enabled[ctx.guild.id] = previous
-            await ctx.send(f"❌ Couldn't reorder the queue: {e}")
-            return
-    save_music_settings()
-    state = "ON" if fairplay_enabled[ctx.guild.id] else "OFF"
-    await ctx.send(f"⚖️ Fair-queue mode turned **{state}** — queue rotates evenly by requester.")
-    if player and player.current:
-        await refresh_now_playing(player)
-
-
-@bot.command()
-@commands.guild_only()
-async def move(ctx, from_pos: int, to_pos: int):
-    if not await dj_check(ctx):
-        return
-    player: LuffyPlayer = ctx.voice_client
-    if player is None:
-        await ctx.send("❌ Not connected to voice.")
-        return
-    async with player.queue_lock:
-        items = list(player.queue)
-        if not items or not (1 <= from_pos <= len(items)) or not (1 <= to_pos <= len(items)):
-            await ctx.send(f"❌ Positions must be between 1 and {len(items)}.")
-            return
-        track = items.pop(from_pos - 1)
-        items.insert(to_pos - 1, track)
-        player.queue.clear()
-        for t in items:
-            player.queue.put(t)
-    await ctx.send(f"🔀 Moved **{track.title}** to position `#{to_pos}`.")
-    if player.current:
-        await refresh_now_playing(player)
-
-
-@bot.command(aliases=["remove"])
-@commands.guild_only()
-async def removesong(ctx, position: int):
-    if not await dj_check(ctx):
-        return
-    player: LuffyPlayer = ctx.voice_client
-    if player is None:
-        await ctx.send("❌ Not connected to voice.")
-        return
-    async with player.queue_lock:
-        items = list(player.queue)
-        if not items or not (1 <= position <= len(items)):
-            await ctx.send(f"❌ Position must be between 1 and {len(items)}.")
-            return
-        track = items.pop(position - 1)
-        player.queue.clear()
-        for t in items:
-            player.queue.put(t)
-    await ctx.send(f"🗑️ Removed **{track.title}** from the queue.")
-    if player.current:
-        await refresh_now_playing(player)
-
-
-@bot.command()
-@commands.guild_only()
-async def skipto(ctx, position: int):
-    if not await dj_check(ctx):
-        return
-    player: LuffyPlayer = ctx.voice_client
-    if player is None or not player.playing:
-        await ctx.send("❌ Nothing is playing.")
-        return
-    async with player.queue_lock:
-        original = list(player.queue)
-        if not original or not (1 <= position <= len(original)):
-            await ctx.send(f"❌ Position must be between 1 and {len(original)}.")
-            return
-        items = original[position - 1 :]
-        target = items[0]
-        player.queue.clear()
-        for t in items:
-            player.queue.put(t)
-        try:
-            await player.skip()
-        except Exception as e:
-            player.queue.clear()
-            for t in original:
-                player.queue.put(t)
-            await ctx.send(f"❌ Couldn't skip to that song: {e}")
-            return
-    await ctx.send(f"⏭️ Skipped to **{_track_title(target)}**.")
-
-
-@bot.command(name="setdj")
-@commands.guild_only()
-async def setdj_cmd(ctx, role: discord.Role = None):
-    if not ctx.author.guild_permissions.manage_guild and ctx.author.id != OWNER_ID:
-        await ctx.send("❌ You need the **Manage Server** permission to set this.")
-        return
-    if role is None:
-        dj_roles.pop(ctx.guild.id, None)
-        save_dj_roles()
-        await ctx.send("✅ DJ role cleared — music controls are open to everyone again.")
-        return
-    dj_roles[ctx.guild.id] = role.id
-    save_dj_roles()
-    await ctx.send(f"{EMOJI['permission']} DJ role set to {role.mention}. Only DJs (and Manage Server) can control music now.")
-
-
-@bot.command(name="musicsetup", aliases=["songrequest"])
-@commands.guild_only()
-async def musicsetup_cmd(ctx, channel: discord.TextChannel = None):
-    if not ctx.author.guild_permissions.manage_guild and ctx.author.id != OWNER_ID:
-        await ctx.send("❌ You need the **Manage Server** permission to use this.")
-        return
-    if channel is None:
-        songrequest_channels.pop(ctx.guild.id, None)
-        save_songrequest_channels()
-        await ctx.send("✅ Song-request channel cleared.")
-        return
-
-    embed = discord.Embed(
-        title=f"{EMOJI['musicplayer']} Mini Luffy Jukebox",
-        description=(
-            "Welcome to this server's dedicated song-request studio!\n"
-            "Just **type a song name or paste a link** below — your message cleans itself up "
-            "automatically and this single card transforms into a live **Studio Glass Vinyl** player."
-        ),
-        color=ACCENT_BRAND,
-    )
-    embed.set_author(name="IDLE • WAITING FOR REQUESTS")
-    embed.add_field(
-        name="How to use",
-        value=(
-            "• Join any voice channel first\n"
-            "• Type a title, artist, or YouTube / SoundCloud / Spotify link\n"
-            "• Use the live deck buttons for Pause, Skip, Loop, Lyrics & Studio FX"
-        ),
-        inline=False,
-    )
-    embed.set_footer(text="Run ,musicsetup with no channel to disable")
-    try:
-        msg = await channel.send(embed=embed)
-    except discord.Forbidden:
-        await ctx.send("❌ I don't have permission to send messages in that channel.")
-        return
-    except Exception as e:
-        await ctx.send(f"❌ Couldn't set up song requests in that channel: {e}")
-        return
-
-    songrequest_channels[ctx.guild.id] = {"channel_id": channel.id, "message_id": msg.id}
-    save_songrequest_channels()
-    await ctx.send(f"✅ Jukebox channel set to {channel.mention}.")
 
 
 async def handle_song_request(message):

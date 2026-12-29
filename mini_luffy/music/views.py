@@ -440,7 +440,7 @@ class FullMusicControlsView(LuffyPanel):
 
 class MusicControlView(LuffyPanel):
     """Compact Studio Glass transport + quick deck attached to the second Now Playing container.
-    Open to everyone unless a DJ role is set (,setdj)."""
+    Open to everyone unless a DJ role is set."""
     split_containers = True
 
     def __init__(self, guild_id):
