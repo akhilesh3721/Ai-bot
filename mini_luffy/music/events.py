@@ -345,11 +345,61 @@ async def on_wavelink_track_stuck(payload: wavelink.TrackStuckEventPayload):
         print(f"[Music] Failed to skip stuck track: {e}")
 
 
+async def _recover_from_dave_error(player: LuffyPlayer, failed_node):
+    guild = getattr(player, "guild", None)
+    channel = getattr(player, "channel", None)
+    track = getattr(player, "current", None)
+    if guild is None or channel is None:
+        return
+    from .node import ensure_lavalink_connected, ranked_connected_nodes, record_node_success
+    from .player import _same_track, reconnect_player, resolve_track_on_node, safe_start_playback
+
+    try:
+        await ensure_lavalink_connected(allow_fallback=True, try_more=True)
+        if getattr(guild, "voice_client", None) is not player:
+            return
+        alt_nodes = ranked_connected_nodes(exclude=failed_node, include_cooled_down=False)
+        if not alt_nodes:
+            await _notify_home(
+                player,
+                f"{EMOJI['warn_anim']} Audio node `{getattr(failed_node, 'identifier', 'node')}` doesn't support Discord DAVE voice encryption (error 4017) and no backup node is available.",
+            )
+            return
+        target = alt_nodes[0]
+        pos = max(0, int(getattr(player, "position", 0) or 0))
+        is_stream = bool(getattr(track, "is_stream", False)) if track else False
+        was_paused = bool(getattr(player, "paused", False))
+        new_player = await reconnect_player(
+            guild,
+            channel,
+            home=getattr(player, "home", None),
+            old_player=player,
+            exclude_nodes=failed_node,
+            preferred_node=target,
+        )
+        if track is not None and not was_paused and _same_track(track, getattr(player, "current", None)):
+            alt_track = await resolve_track_on_node(track, getattr(new_player, "node", None)) or track
+            new_player, _ = await safe_start_playback(
+                new_player,
+                alt_track,
+                guild=guild,
+                channel=channel,
+                home=getattr(player, "home", None),
+                start_ms=0 if is_stream else pos,
+            )
+        record_node_success(getattr(new_player, "node", None))
+        await _notify_home(
+            new_player,
+            f"{EMOJI['warn_anim']} Switched from `{getattr(failed_node, 'identifier', 'node')}` (DAVE/4017 unsupported) to **`{getattr(getattr(new_player, 'node', None), 'identifier', 'backup')}`**.",
+        )
+    except Exception as e:
+        print(f"[Music] DAVE (4017) failover failed: {e!r}")
+
+
 @bot.listen()
 async def on_wavelink_websocket_closed(payload):
-    """Discord voice websocket closures (e.g. 4006 invalid session, 4009 timeout, 4015 server crash)
-    leave the player in a zombie state that looks 'connected' and 'playing' with no audio. Flag it
-    so the next ,play transparently reconnects with a fresh Discord voice session."""
+    """Discord voice websocket closures (e.g. 4006 invalid session, 4009 timeout, 4015 server crash,
+    4017 DAVE E2EE required) leave the player silent/zombie. Flag it and fail over on 4017."""
     player: LuffyPlayer = getattr(payload, "player", None)
     if player is None:
         return
@@ -363,10 +413,19 @@ async def on_wavelink_websocket_closed(payload):
     if active is not None and active is not player:
         return  # stale close event from an already-replaced player during reconnect
     guild_id = getattr(guild, "id", "unknown")
+    node = getattr(player, "node", None)
+    if code == 4017:
+        print(f"[Music] Voice websocket closed with 4017 (DAVE E2EE required) on node '{getattr(node, 'identifier', 'unknown')}' for guild {guild_id} — penalizing node and failing over.")
+        from .node import mark_node_dave_unsupported
+        mark_node_dave_unsupported(node, "voice ws 4017 (DAVE required)")
+        mark_player_needs_fresh_voice(player, "DAVE E2EE required (4017)")
+        if guild is not None:
+            asyncio.create_task(_recover_from_dave_error(player, node))
+        return
     print(f"[Music] Voice websocket closed for guild {guild_id} (code={code}, by_remote={by_remote}, reason={reason!r}) — marking for fresh reconnect.")
-    if code in (4006, 4009, 4015, 1006):
+    if code in (4006, 4009, 4015, 4021, 1006):
         from .node import record_node_failure
-        record_node_failure(getattr(player, "node", None), f"voice ws closed ({code})", cooldown=20.0)
+        record_node_failure(node, f"voice ws closed ({code})", cooldown=20.0)
     mark_player_needs_fresh_voice(player, f"voice websocket closed ({code})")
     if guild is not None and not getattr(player, "playing", False):
         player._last_idle_at = time.monotonic()

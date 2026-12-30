@@ -170,6 +170,8 @@ def node_health_snapshot(node) -> dict:
         "cooldown_left": round(cooldown_left, 1),
         "last_error": entry.get("last_error"),
         "latency_ms": entry.get("latency_ms"),
+        "version": entry.get("version"),
+        "dave_ok": entry.get("dave_ok"),
         "primary": nid in _PRIMARY_NODE_IDS,
         "score": 50.0,
     }
@@ -215,6 +217,8 @@ def node_health_snapshot(node) -> dict:
         score += float(info["failures"]) * 25.0
     if cooldown_left > 0:
         score += 1000.0 + cooldown_left
+    if info["dave_ok"] is False:
+        score += 2000.0  # Lavalink < 4.2.0 cannot send DAVE E2EE audio to Discord
     if not info["primary"]:
         score += 5.0  # slight preference for user's primary nodes when healthy
     info["score"] = round(score, 2)
@@ -446,6 +450,46 @@ def _schedule_bg_recovery():
         pass
 
 
+def mark_node_dave_unsupported(node, reason: str):
+    """Flag a Lavalink node as lacking Discord DAVE E2EE support (< 4.2.0 or close code 4017)."""
+    if node is None:
+        return
+    entry = _health_entry(node)
+    entry["dave_ok"] = False
+    record_node_failure(node, reason, cooldown=300.0, severe=True)
+
+
+def _parse_lavalink_version(ver_str: str) -> tuple[int, int, int] | None:
+    import re
+    m = re.match(r"\s*v?(\d+)\.(\d+)(?:\.(\d+))?", str(ver_str or ""))
+    if not m:
+        return None
+    return int(m.group(1)), int(m.group(2)), int(m.group(3) or 0)
+
+
+async def _check_node_version(node):
+    fetch_ver = getattr(node, "fetch_version", None)
+    if not callable(fetch_ver):
+        return
+    try:
+        raw = await asyncio.wait_for(fetch_ver(), timeout=6.0)
+        ver_str = str(getattr(raw, "version", raw) or "").strip()
+        if not ver_str:
+            return
+        entry = _health_entry(node)
+        entry["version"] = ver_str[:40]
+        parsed = _parse_lavalink_version(ver_str)
+        if parsed is None:
+            return
+        if parsed < (4, 2, 0):
+            print(f"⚠️ Lavalink node '{_node_id(node)}' is {ver_str} (< 4.2.0 — no Discord DAVE E2EE audio!). Deprioritizing.")
+            mark_node_dave_unsupported(node, f"Lavalink {ver_str} lacks DAVE (<4.2.0)")
+        else:
+            entry["dave_ok"] = True
+    except Exception:
+        pass
+
+
 @bot.listen()
 async def on_wavelink_node_ready(payload: wavelink.NodeReadyEventPayload):
     global _lavalink_connected
@@ -455,6 +499,10 @@ async def on_wavelink_node_ready(payload: wavelink.NodeReadyEventPayload):
     if not resumed:
         _mark_node_players_stale(payload.node, "node restarted (unresumed)")
     print(f"✅ Lavalink node ready: {payload.node.identifier} (resumed: {resumed})")
+    try:
+        asyncio.create_task(_check_node_version(payload.node))
+    except RuntimeError:
+        pass
 
 
 @bot.listen()

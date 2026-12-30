@@ -38,6 +38,32 @@ class LuffyPlayer(wavelink.Player):
         self._last_idle_at: float | None = None
         self._auto_recovered_track_key = None
 
+    async def on_voice_state_update(self, data, /):
+        # Wavelink 3.5.x only calls _dispatch_voice_update() from on_voice_server_update().
+        # When Discord sends VOICE_SERVER_UPDATE before VOICE_STATE_UPDATE (common on join,
+        # channel move, or reconnect), Lavalink either never receives voice credentials or keeps
+        # a stale sessionId — causing "shows playing" with completely silent audio.
+        prev_sid = None
+        prev_cid = None
+        vs = getattr(self, "_voice_state", None)
+        if isinstance(vs, dict):
+            voice = vs.get("voice")
+            if isinstance(voice, dict):
+                prev_sid = voice.get("session_id")
+            prev_cid = vs.get("channel_id")
+
+        await super().on_voice_state_update(data)
+
+        channel_id = data.get("channel_id") if isinstance(data, dict) else None
+        if not channel_id:
+            return
+        new_sid = data.get("session_id")
+        new_cid = str(channel_id)
+        if (new_sid != prev_sid or new_cid != prev_cid) and _has_voice_credentials(self):
+            dispatch = getattr(self, "_dispatch_voice_update", None)
+            if callable(dispatch):
+                await dispatch()
+
 def format_duration(ms):
     if not ms:
         return "Live/Unknown"
@@ -746,9 +772,29 @@ async def resolve_track_on_node(track, node, *, fallback_sc: bool = False):
     return None
 
 
+async def _is_server_voice_disconnected(player) -> bool:
+    """Ask Lavalink's REST API whether its side of the voice socket is actually connected.
+    Returns True ONLY when Lavalink explicitly reports connected=False (never on errors/stubs)."""
+    node = getattr(player, "node", None)
+    guild = getattr(player, "guild", None)
+    fetch_info = getattr(node, "fetch_player_info", None)
+    if not callable(fetch_info) or guild is None:
+        return False
+    try:
+        info = await asyncio.wait_for(fetch_info(guild.id), timeout=3.0)
+        state = getattr(info, "state", None)
+        if state is None:
+            return False
+        if isinstance(state, dict):
+            return state.get("connected") is False
+        return getattr(state, "connected", True) is False
+    except Exception:
+        return False
+
+
 def _schedule_playback_watchdog(player: LuffyPlayer, track, *, guild, channel):
-    """Detects the silent 'Now Playing but 0ms progress' zombie-voice bug after 24/7 idle and
-    automatically reconnects the voice session once (switching to a healthier node if one exists)."""
+    """Detects the silent 'Now Playing but 0ms progress' or server-side disconnected voice zombie
+    bug and automatically reconnects once (switching to a healthier node if one exists)."""
     if getattr(track, "is_stream", False):
         return
     track_key = _track_identity(track)
@@ -765,7 +811,8 @@ def _schedule_playback_watchdog(player: LuffyPlayer, track, *, guild, channel):
             if not getattr(player, "connected", False):
                 return
             pos = int(getattr(player, "position", 0) or 0)
-            if pos > 500:
+            server_dead = await _is_server_voice_disconnected(player)
+            if pos > 500 and not server_dead:
                 return
 
             # Give slow public nodes one extra grace window before reconnecting.
@@ -779,7 +826,8 @@ def _schedule_playback_watchdog(player: LuffyPlayer, track, *, guild, channel):
             if not getattr(player, "connected", False):
                 return
             pos = int(getattr(player, "position", 0) or 0)
-            if pos > 500:
+            server_dead = await _is_server_voice_disconnected(player)
+            if pos > 500 and not server_dead:
                 return
             if getattr(player, "_auto_recovered_track_key", None) == track_key:
                 return
@@ -791,10 +839,11 @@ def _schedule_playback_watchdog(player: LuffyPlayer, track, *, guild, channel):
 
             stalled_node = getattr(player, "node", None)
             title = str(getattr(track, "title", None) or "Unknown track")[:80]
-            print(f"[Music] Silent/stalled playback detected on '{title}' (pos={pos}ms) — recovering voice/node session.")
+            why = "Lavalink voice disconnected" if server_dead else f"pos={pos}ms"
+            print(f"[Music] Silent/stalled playback detected on '{title}' ({why}) — recovering voice/node session.")
             from .node import ensure_lavalink_connected, ranked_connected_nodes, record_node_failure, record_node_success
 
-            record_node_failure(stalled_node, "stalled at 0ms", cooldown=35.0)
+            record_node_failure(stalled_node, f"silent playback ({why})", cooldown=35.0)
             await ensure_lavalink_connected(allow_fallback=True, try_more=True)
             # Re-check state after awaiting reconnect so a pause/skip/leave mid-wait isn't overwritten.
             if getattr(guild, "voice_client", None) is not player:
@@ -805,7 +854,7 @@ def _schedule_playback_watchdog(player: LuffyPlayer, track, *, guild, channel):
                 return
             if not getattr(player, "connected", False):
                 return
-            if int(getattr(player, "position", 0) or 0) > 500:
+            if int(getattr(player, "position", 0) or 0) > 500 and not await _is_server_voice_disconnected(player):
                 return
 
             alt_nodes = ranked_connected_nodes(exclude=stalled_node, include_cooled_down=False)
