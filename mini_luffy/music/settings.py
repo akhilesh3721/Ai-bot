@@ -72,6 +72,9 @@ def _split_node_entry(chunk):
         return None
     return host, port, password, ssl
 
+LAVALINK_USE_PUBLIC_FALLBACK = _env_bool("LAVALINK_USE_PUBLIC_FALLBACK", True)
+
+
 def parse_lavalink_nodes():
     nodes = []
     raw = os.getenv("LAVALINK_NODES", "").strip()
@@ -96,14 +99,29 @@ def parse_lavalink_nodes():
             out.append(n)
     return out
 
+
+def _build_fallback_nodes(primary_nodes):
+    seen = {(n[0], n[1]) for n in primary_nodes}
+    out = []
+    for n in DEFAULT_LAVALINK_NODES:
+        if (n[0], n[1]) not in seen:
+            seen.add((n[0], n[1]))
+            out.append(n)
+    return out
+
+
 LAVALINK_NODES = parse_lavalink_nodes()
+FALLBACK_LAVALINK_NODES = _build_fallback_nodes(LAVALINK_NODES)
 # ^ Defaults point at a PUBLIC/shared node found in a community server - this is a temporary
 # bridge for testing only. Swap to your own self-hosted node via env vars as soon as it's ready;
 # the password above is public knowledge to anyone in that server.
+# When custom primary nodes are configured and ALL of them go down/fail, FALLBACK_LAVALINK_NODES
+# are activated automatically unless LAVALINK_USE_PUBLIC_FALLBACK=false.
 
 MUSIC_IDLE_TIMEOUT = 300  # auto-leave after 5 min of nothing playing
 EMPTY_VC_AUTOPLAY_TIMEOUT = 600  # stop autoplay after 10 min with no human in voice
-STALE_IDLE_RECONNECT_SECONDS = 300  # refresh idle 24/7 voice session after 5 min before next play
+STALE_IDLE_RECONNECT_SECONDS = 300  # legacy constant; idle 24/7 sessions only reconnect on actual issues/failures
+LAVALINK_RECONNECT_COOLDOWN = 15  # seconds between full dead-pool retry sweeps
 
 DJ_ROLE_FILE = "dj_roles.json"
 

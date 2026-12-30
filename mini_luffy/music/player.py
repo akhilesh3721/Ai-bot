@@ -408,9 +408,72 @@ def mark_player_needs_fresh_voice(player: LuffyPlayer | None, reason: str):
     player._last_voice_issue = reason
 
 
+_reconnect_locks: dict[int, asyncio.Lock] = {}
+_MAX_PLAYBACK_FAILOVER_ATTEMPTS = 3
+_MAX_SEARCH_NODES = 3
+
+
+def _get_reconnect_lock(guild_id: int | None) -> asyncio.Lock:
+    key = int(guild_id) if guild_id is not None else 0
+    lock = _reconnect_locks.get(key)
+    if lock is None:
+        lock = asyncio.Lock()
+        _reconnect_locks[key] = lock
+    return lock
+
+
+def _has_voice_credentials(player) -> bool:
+    vs = getattr(player, "_voice_state", None)
+    if not isinstance(vs, dict):
+        return True
+    voice = vs.get("voice")
+    if not isinstance(voice, dict) or not voice:
+        return True
+    sid = voice.get("session_id") or voice.get("sessionId")
+    return bool(sid and voice.get("endpoint") and voice.get("token"))
+
+
+async def _wait_for_voice_ready(player, *, timeout: float = 3.0):
+    """Briefly wait for Discord's VOICE_STATE_UPDATE/VOICE_SERVER_UPDATE handshake if a partial
+    voice dict exists. Returns immediately when ready or when _voice_state is absent/empty."""
+    if getattr(player, "connected", False) and _has_voice_credentials(player):
+        return
+    deadline = time.monotonic() + max(0.0, timeout)
+    while time.monotonic() < deadline:
+        await asyncio.sleep(0.15)
+        if getattr(player, "connected", False) and _has_voice_credentials(player):
+            return
+
+
+async def _wait_for_disconnect_clear(guild, old_player, *, min_settle: float = 0.55, max_wait: float = 2.0):
+    """Let Discord finish tearing down a stale voice session before reconnecting so the old
+    VOICE_STATE_UPDATE(channel_id=None) does not race with the new channel.connect()."""
+    start = time.monotonic()
+    deadline = start + max(min_settle, max_wait)
+    while time.monotonic() < deadline:
+        vc = getattr(guild, "voice_client", None) if guild is not None else None
+        me = getattr(guild, "me", None) if guild is not None else None
+        me_voice = getattr(me, "voice", None) if me is not None else None
+        me_channel = getattr(me_voice, "channel", None) if me_voice is not None else None
+        elapsed = time.monotonic() - start
+        if vc is not old_player and me_channel is None and elapsed >= min_settle:
+            return
+        await asyncio.sleep(0.1)
+    # If discord.py still holds the dead VoiceProtocol reference, force local cleanup.
+    if guild is not None and getattr(guild, "voice_client", None) is old_player:
+        cleanup = getattr(old_player, "cleanup", None)
+        if callable(cleanup):
+            try:
+                cleanup()
+            except Exception:
+                pass
+
+
 def player_health_issue(player: LuffyPlayer | None, guild=None) -> str | None:
     """Return None when the voice player looks healthy, or a short reason string if it should
-    be cleanly reconnected (e.g. zombie 24/7 session, dropped node, missing voice credentials)."""
+    be cleanly reconnected (e.g. zombie session, dropped node, missing voice credentials).
+    Idle 24/7 age alone does NOT force a disconnect — playback tries directly first and only
+    reconnects if play() fails or stalls at 0ms."""
     if player is None:
         return "missing player"
     if not getattr(player, "connected", False):
@@ -440,102 +503,170 @@ def player_health_issue(player: LuffyPlayer | None, guild=None) -> str | None:
             sid = voice.get("session_id") or voice.get("sessionId")
             if not sid or not voice.get("endpoint") or not voice.get("token"):
                 return "missing lavalink voice credentials"
-
-    if not getattr(player, "playing", False) and not getattr(player, "paused", False):
-        last_idle = getattr(player, "_last_idle_at", None)
-        if isinstance(last_idle, (int, float)) and (time.monotonic() - last_idle) >= STALE_IDLE_RECONNECT_SECONDS:
-            return "stale idle 24/7 session"
     return None
 
 
-async def connect_fresh_player(channel) -> LuffyPlayer:
-    """Connect a fresh LuffyPlayer to ``channel`` with self-deaf enabled when supported."""
-    try:
-        player = await channel.connect(cls=LuffyPlayer, self_deaf=True)
-    except TypeError:
-        player = await channel.connect(cls=LuffyPlayer)
-    player._needs_fresh_voice = False
-    player._last_voice_issue = None
-    player._last_idle_at = None
-    return player
-
-
-async def reconnect_player(guild, channel, home=None, *, old_player: LuffyPlayer | None = None) -> LuffyPlayer:
-    """Force-disconnect a stale/zombie player and reconnect cleanly on a healthy Lavalink node,
-    preserving queue, loop mode, autoplay preference, volume, and home channel."""
-    old_player = old_player if old_player is not None else getattr(guild, "voice_client", None)
-    saved_queue = []
-    saved_mode = None
-    saved_autoplay = (
-        wavelink.AutoPlayMode.enabled if autoplay_enabled[guild.id] else wavelink.AutoPlayMode.partial
-    )
-    saved_volume = 100
-    saved_home = home
-    if old_player is not None:
-        try:
-            saved_queue = list(getattr(old_player, "queue", ()) or ())
-        except Exception:
-            saved_queue = []
-        saved_mode = getattr(getattr(old_player, "queue", None), "mode", None)
-        old_auto = getattr(old_player, "autoplay", None)
-        if old_auto is not None:
-            saved_autoplay = old_auto
-        try:
-            vol = getattr(old_player, "volume", None)
-            if isinstance(vol, (int, float)) and 0 <= int(vol) <= 100:
-                saved_volume = int(vol)
-        except Exception:
-            saved_volume = 100
-        if saved_home is None:
-            saved_home = getattr(old_player, "home", None)
-
-        if getattr(guild, "id", None) is not None:
-            cancel_idle_disconnect(guild.id)
+async def _connect_with_node(channel, node=None) -> LuffyPlayer:
+    if node is not None:
+        def _factory(client, ch):
             try:
-                from .card import cancel_now_playing_updates
-                cancel_now_playing_updates(guild.id)
-            except Exception:
-                pass
+                return LuffyPlayer(client, ch, nodes=[node])
+            except TypeError:
+                return LuffyPlayer(client, ch)
 
         try:
-            await old_player.disconnect(force=True)
+            return await asyncio.wait_for(channel.connect(cls=_factory, self_deaf=True), timeout=12)
         except TypeError:
+            pass
+    try:
+        return await asyncio.wait_for(channel.connect(cls=LuffyPlayer, self_deaf=True), timeout=12)
+    except TypeError:
+        return await asyncio.wait_for(channel.connect(cls=LuffyPlayer), timeout=12)
+
+
+async def connect_fresh_player(channel, *, exclude_nodes=None, preferred_node=None) -> LuffyPlayer:
+    """Connect a fresh LuffyPlayer to ``channel`` using the healthiest available Lavalink node
+    (falling through other healthy nodes if connecting fails), with self-deaf enabled."""
+    from .node import ranked_connected_nodes, record_node_failure
+
+    candidates = ranked_connected_nodes(exclude=exclude_nodes, include_cooled_down=True)
+    if preferred_node is not None:
+        pref_id = getattr(preferred_node, "identifier", None)
+        pref_match = [n for n in candidates if getattr(n, "identifier", None) == pref_id]
+        if pref_match:
+            candidates = pref_match + [n for n in candidates if getattr(n, "identifier", None) != pref_id]
+        elif exclude_nodes is None or preferred_node not in (
+            exclude_nodes if isinstance(exclude_nodes, (list, tuple, set)) else (exclude_nodes,)
+        ):
+            candidates.insert(0, preferred_node)
+
+    if not candidates:
+        player = await _connect_with_node(channel, None)
+        player._needs_fresh_voice = False
+        player._last_voice_issue = None
+        player._last_idle_at = None
+        await _wait_for_voice_ready(player)
+        return player
+
+    last_err = None
+    guild = getattr(channel, "guild", None)
+    for node in candidates[:_MAX_PLAYBACK_FAILOVER_ATTEMPTS]:
+        try:
+            player = await _connect_with_node(channel, node)
+            player._needs_fresh_voice = False
+            player._last_voice_issue = None
+            player._last_idle_at = None
+            await _wait_for_voice_ready(player)
+            return player
+        except Exception as e:
+            last_err = e
+            nid = getattr(node, "identifier", "unknown")
+            print(f"[Music] Voice connect failed on node '{nid}': {e!r}")
+            record_node_failure(node, f"connect: {e}", cooldown=30.0)
+            # Clean up any half-attached voice client before trying the next node.
+            dangling = getattr(guild, "voice_client", None) if guild is not None else None
+            if dangling is not None:
+                try:
+                    await dangling.disconnect(force=True)
+                except Exception:
+                    try:
+                        await dangling.disconnect()
+                    except Exception:
+                        pass
+                await _wait_for_disconnect_clear(guild, dangling, min_settle=0.4, max_wait=1.2)
+    raise last_err if last_err is not None else RuntimeError("Could not connect to any Lavalink node.")
+
+
+async def reconnect_player(
+    guild,
+    channel,
+    home=None,
+    *,
+    old_player: LuffyPlayer | None = None,
+    exclude_nodes=None,
+    preferred_node=None,
+) -> LuffyPlayer:
+    """Force-disconnect a stale/zombie player and reconnect cleanly on a healthy Lavalink node,
+    preserving queue, loop mode, autoplay preference, volume, and home channel.
+    Serialized per guild so concurrent callers (e.g. ,play + watchdog) cannot fight."""
+    lock = _get_reconnect_lock(getattr(guild, "id", None))
+    async with lock:
+        old_player = old_player if old_player is not None else getattr(guild, "voice_client", None)
+        saved_queue = []
+        saved_mode = None
+        saved_autoplay = (
+            wavelink.AutoPlayMode.enabled if autoplay_enabled[guild.id] else wavelink.AutoPlayMode.partial
+        )
+        saved_volume = 100
+        saved_home = home
+        if old_player is not None:
             try:
-                await old_player.disconnect()
+                saved_queue = list(getattr(old_player, "queue", ()) or ())
+            except Exception:
+                saved_queue = []
+            saved_mode = getattr(getattr(old_player, "queue", None), "mode", None)
+            old_auto = getattr(old_player, "autoplay", None)
+            if old_auto is not None:
+                saved_autoplay = old_auto
+            try:
+                vol = getattr(old_player, "volume", None)
+                if isinstance(vol, (int, float)) and 0 <= int(vol) <= 100:
+                    saved_volume = int(vol)
+            except Exception:
+                saved_volume = 100
+            if saved_home is None:
+                saved_home = getattr(old_player, "home", None)
+
+            if getattr(guild, "id", None) is not None:
+                cancel_idle_disconnect(guild.id)
+                try:
+                    from .card import cancel_now_playing_updates
+                    cancel_now_playing_updates(guild.id)
+                except Exception:
+                    pass
+
+            try:
+                await asyncio.wait_for(old_player.disconnect(force=True), timeout=6)
+            except TypeError:
+                try:
+                    await asyncio.wait_for(old_player.disconnect(), timeout=6)
+                except Exception:
+                    pass
+            except Exception as e:
+                print(f"[Music] Force disconnect during reconnect failed: {e!r}")
+
+            await _wait_for_disconnect_clear(guild, old_player, min_settle=0.55, max_wait=2.0)
+
+        new_player = await connect_fresh_player(
+            channel,
+            exclude_nodes=exclude_nodes,
+            preferred_node=preferred_node,
+        )
+        new_player.home = saved_home or channel
+        new_player.autoplay = saved_autoplay
+        if saved_mode is not None:
+            try:
+                new_player.queue.mode = saved_mode
             except Exception:
                 pass
-        except Exception as e:
-            print(f"[Music] Force disconnect during reconnect failed: {e!r}")
-
-        # Let Discord finish tearing down the stale voice session before rejoining.
-        await asyncio.sleep(0.35)
-
-    new_player = await connect_fresh_player(channel)
-    new_player.home = saved_home or channel
-    new_player.autoplay = saved_autoplay
-    if saved_mode is not None:
-        try:
-            new_player.queue.mode = saved_mode
-        except Exception:
-            pass
-    for queued in saved_queue:
-        try:
-            new_player.queue.put(queued)
-        except Exception:
-            pass
-    if saved_volume != 100:
-        try:
-            await new_player.set_volume(saved_volume)
-        except Exception:
-            pass
-    if getattr(guild, "id", None) is not None and (
-        guild_effect[guild.id] or guild_speed[guild.id] != 1.0 or guild_pitch[guild.id] != 0
-    ):
-        try:
-            await apply_filters(new_player, only_if_needed=True)
-        except Exception as e:
-            print(f"[Music] Reapply filters after reconnect failed: {e!r}")
-    return new_player
+        for queued in saved_queue:
+            try:
+                new_player.queue.put(queued)
+            except Exception:
+                pass
+        if saved_volume != 100:
+            try:
+                await new_player.set_volume(saved_volume)
+            except Exception:
+                pass
+        if getattr(guild, "id", None) is not None and (
+            guild_effect[guild.id] or guild_speed[guild.id] != 1.0 or guild_pitch[guild.id] != 0
+        ):
+            try:
+                await apply_filters(new_player, only_if_needed=True)
+            except Exception as e:
+                print(f"[Music] Reapply filters after reconnect failed: {e!r}")
+        return new_player
 
 
 def _track_identity(track) -> str:
@@ -556,21 +687,82 @@ def _same_track(a, b) -> bool:
     return _track_identity(a) == _track_identity(b)
 
 
+def _copy_track_extras(src_track, dst_track):
+    extras = getattr(src_track, "extras", None)
+    if extras is None:
+        return
+    if isinstance(extras, dict):
+        dst_track.extras = dict(extras)
+        return
+    try:
+        dst_track.extras = dict(extras)
+    except Exception:
+        req = track_requester(src_track)
+        dst_track.extras = {"requester": req}
+
+
+async def _playable_search(query: str, *, source: str | None = None, node=None):
+    kw = {}
+    if source:
+        kw["source"] = source
+    if node is not None:
+        kw["node"] = node
+    try:
+        return await asyncio.wait_for(wavelink.Playable.search(query, **kw), timeout=SEARCH_TIMEOUT)
+    except TypeError:
+        if "node" in kw:
+            kw.pop("node", None)
+            return await asyncio.wait_for(wavelink.Playable.search(query, **kw), timeout=SEARCH_TIMEOUT)
+        raise
+
+
+async def resolve_track_on_node(track, node, *, fallback_sc: bool = False):
+    """Re-resolve ``track`` on ``node`` (useful after switching Lavalink nodes when a cached
+    encoded track string fails across nodes or YouTube blocks one node's IP)."""
+    if track is None or node is None:
+        return None
+    uri = str(getattr(track, "uri", None) or "").strip()
+    title = str(getattr(track, "title", None) or "").strip()
+    author = str(getattr(track, "author", None) or "").strip()
+    queries = []
+    if not fallback_sc and uri.lower().startswith(("http://", "https://")):
+        queries.append((uri, None))
+    text = f"{title} {author}".strip()
+    if text:
+        queries.append((text, "scsearch" if fallback_sc else None))
+        if not fallback_sc:
+            queries.append((text, "scsearch"))
+    for query, source in queries:
+        try:
+            found = await _playable_search(query, source=source, node=node)
+        except Exception:
+            continue
+        if not found or isinstance(found, wavelink.Playlist):
+            continue
+        candidate = found[0] if isinstance(found, (list, tuple)) else found
+        if candidate is not None and not isinstance(candidate, wavelink.Playlist):
+            _copy_track_extras(track, candidate)
+            return candidate
+    return None
+
+
 def _schedule_playback_watchdog(player: LuffyPlayer, track, *, guild, channel):
     """Detects the silent 'Now Playing but 0ms progress' zombie-voice bug after 24/7 idle and
-    automatically reconnects the voice session once to resume audio."""
+    automatically reconnects the voice session once (switching to a healthier node if one exists)."""
     if getattr(track, "is_stream", False):
         return
     track_key = _track_identity(track)
 
     async def _watch():
         try:
-            await asyncio.sleep(6)
+            await asyncio.sleep(5)
             if getattr(guild, "voice_client", None) is not player:
                 return
             if not _same_track(getattr(player, "current", None), track):
                 return
             if getattr(player, "paused", False) or not has_human_listeners(player):
+                return
+            if not getattr(player, "connected", False):
                 return
             pos = int(getattr(player, "position", 0) or 0)
             if pos > 500:
@@ -584,16 +776,26 @@ def _schedule_playback_watchdog(player: LuffyPlayer, track, *, guild, channel):
                 return
             if getattr(player, "paused", False) or not has_human_listeners(player):
                 return
+            if not getattr(player, "connected", False):
+                return
             pos = int(getattr(player, "position", 0) or 0)
             if pos > 500:
                 return
             if getattr(player, "_auto_recovered_track_key", None) == track_key:
                 return
 
+            # Avoid fighting another reconnect already in flight for this guild.
+            guild_lock = _get_reconnect_lock(getattr(guild, "id", None))
+            if guild_lock.locked():
+                return
+
+            stalled_node = getattr(player, "node", None)
             title = str(getattr(track, "title", None) or "Unknown track")[:80]
-            print(f"[Music] Silent/stalled playback detected on '{title}' (pos={pos}ms) — reconnecting voice session.")
-            from .node import ensure_lavalink_connected
-            await ensure_lavalink_connected()
+            print(f"[Music] Silent/stalled playback detected on '{title}' (pos={pos}ms) — recovering voice/node session.")
+            from .node import ensure_lavalink_connected, ranked_connected_nodes, record_node_failure, record_node_success
+
+            record_node_failure(stalled_node, "stalled at 0ms", cooldown=35.0)
+            await ensure_lavalink_connected(allow_fallback=True, try_more=True)
             # Re-check state after awaiting reconnect so a pause/skip/leave mid-wait isn't overwritten.
             if getattr(guild, "voice_client", None) is not player:
                 return
@@ -601,12 +803,31 @@ def _schedule_playback_watchdog(player: LuffyPlayer, track, *, guild, channel):
                 return
             if getattr(player, "paused", False) or not has_human_listeners(player):
                 return
+            if not getattr(player, "connected", False):
+                return
             if int(getattr(player, "position", 0) or 0) > 500:
                 return
+
+            alt_nodes = ranked_connected_nodes(exclude=stalled_node, include_cooled_down=False)
+            exclude = stalled_node if alt_nodes else None
             target_channel = getattr(player, "channel", None) or channel
-            new_player = await reconnect_player(guild, target_channel, home=getattr(player, "home", None), old_player=player)
+            new_player = await reconnect_player(
+                guild,
+                target_channel,
+                home=getattr(player, "home", None),
+                old_player=player,
+                exclude_nodes=exclude,
+            )
             new_player._auto_recovered_track_key = track_key
-            await new_player.play(track, paused=False)
+            try:
+                await new_player.play(track, paused=False)
+                record_node_success(getattr(new_player, "node", None))
+            except Exception:
+                alt_track = await resolve_track_on_node(track, getattr(new_player, "node", None))
+                if alt_track is None:
+                    raise
+                await new_player.play(alt_track, paused=False)
+                record_node_success(getattr(new_player, "node", None))
         except asyncio.CancelledError:
             return
         except Exception as e:
@@ -624,8 +845,12 @@ async def safe_start_playback(
     home=None,
     start_ms: int = 0,
 ) -> tuple[LuffyPlayer, bool]:
-    """Starts playback with paused=False, automatically reconnecting a stale/zombie player on
-    failure, and watches briefly for the silent 0ms-progress bug. Returns (active_player, reconnected)."""
+    """Starts playback with paused=False (no unnecessary disconnect on healthy idle 24/7 sessions).
+    On failure, records the failing node, activates backup/fallback nodes, reconnects cleanly, and
+    retries across up to 3 nodes — re-resolving the track on the new node if needed.
+    Returns (active_player, reconnected)."""
+    from .node import ensure_lavalink_connected, ranked_connected_nodes, record_node_failure, record_node_success
+
     reconnected = False
     player._last_idle_at = None
     play_kwargs = {"paused": False}
@@ -634,56 +859,122 @@ async def safe_start_playback(
 
     try:
         await player.play(track, **play_kwargs)
+        record_node_success(getattr(player, "node", None))
+        player._auto_recovered_track_key = None
+        _schedule_playback_watchdog(player, track, guild=guild, channel=channel)
+        return player, False
     except Exception as first_err:
-        print(f"[Music] player.play() failed ({first_err!r}) — reconnecting voice player and retrying once.")
-        from .node import ensure_lavalink_connected
-        await ensure_lavalink_connected()
-        player = await reconnect_player(guild, channel, home=home or getattr(player, "home", None), old_player=player)
-        reconnected = True
-        await player.play(track, **play_kwargs)
+        last_err = first_err
+        failed_node = getattr(player, "node", None)
+        print(f"[Music] player.play() failed on '{getattr(failed_node, 'identifier', 'unknown')}' ({first_err!r}) — failing over.")
+        record_node_failure(failed_node, f"play: {first_err}", cooldown=45.0)
 
-    player._auto_recovered_track_key = None if not reconnected else _track_identity(track)
-    _schedule_playback_watchdog(player, track, guild=guild, channel=channel)
-    return player, reconnected
+    await ensure_lavalink_connected(allow_fallback=True, try_more=True)
+    tried_node_ids: set[str] = set()
+    if failed_node is not None and getattr(failed_node, "identifier", None):
+        tried_node_ids.add(str(failed_node.identifier))
+    retried_same_node = False
+    saved_home = home or getattr(player, "home", None)
+
+    for _attempt in range(_MAX_PLAYBACK_FAILOVER_ATTEMPTS):
+        alt_candidates = ranked_connected_nodes(exclude=tried_node_ids, include_cooled_down=True)
+        if alt_candidates:
+            target_node = alt_candidates[0]
+            exclude = tried_node_ids
+        elif not retried_same_node:
+            # No alternate node exists — still do one fresh voice reconnect to clear stale 24/7 sessions.
+            retried_same_node = True
+            target_node = None
+            exclude = None
+        else:
+            break
+
+        try:
+            player = await reconnect_player(
+                guild,
+                channel,
+                home=saved_home,
+                old_player=player,
+                exclude_nodes=exclude,
+                preferred_node=target_node,
+            )
+            reconnected = True
+        except Exception as conn_err:
+            last_err = conn_err
+            if target_node is not None and getattr(target_node, "identifier", None):
+                tried_node_ids.add(str(target_node.identifier))
+                record_node_failure(target_node, f"reconnect: {conn_err}", cooldown=45.0)
+            continue
+
+        active_node = getattr(player, "node", None)
+        active_id = getattr(active_node, "identifier", None)
+        try:
+            await player.play(track, **play_kwargs)
+            record_node_success(active_node)
+            player._auto_recovered_track_key = _track_identity(track)
+            _schedule_playback_watchdog(player, track, guild=guild, channel=channel)
+            return player, reconnected
+        except Exception as play_err:
+            last_err = play_err
+            print(f"[Music] Failover play() failed on '{active_id}' ({play_err!r}) — trying track re-resolve.")
+            resolved = await resolve_track_on_node(track, active_node)
+            if resolved is not None:
+                try:
+                    await player.play(resolved, **play_kwargs)
+                    record_node_success(active_node)
+                    player._auto_recovered_track_key = _track_identity(resolved)
+                    _schedule_playback_watchdog(player, resolved, guild=guild, channel=channel)
+                    return player, reconnected
+                except Exception as resolve_play_err:
+                    last_err = resolve_play_err
+            if active_node is not None:
+                record_node_failure(active_node, f"failover play: {last_err}", cooldown=45.0)
+            if active_id:
+                tried_node_ids.add(str(active_id))
+
+    raise last_err
+
 
 SEARCH_TIMEOUT = 8  # seconds per source; public Lavalink nodes shouldn't stall commands longer
 
 
-async def _search_source(query: str, source: str | None = None):
+async def _search_source(query: str, source: str | None = None, *, node=None):
+    """Returns (results, had_error) so callers can penalize failing nodes without penalizing
+    healthy nodes that simply returned zero matches for an obscure query."""
+    from .node import record_node_failure, record_node_success
+
+    t0 = time.monotonic()
     try:
-        kw = {"source": source} if source else {}
-        return await asyncio.wait_for(wavelink.Playable.search(query, **kw), timeout=SEARCH_TIMEOUT)
+        res = await _playable_search(query, source=source, node=node)
+        record_node_success(node, latency_ms=(time.monotonic() - t0) * 1000.0)
+        return res, False
     except asyncio.TimeoutError:
-        print(f"[Music] Search timed out ({source or 'youtube'}) for: {query}")
+        nid = getattr(node, "identifier", "default")
+        print(f"[Music] Search timed out ({source or 'youtube'} @ {nid}) for: {query}")
+        record_node_failure(node, "search timeout", cooldown=30.0)
+        return None, True
     except Exception as e:
-        print(f"[Music] Search failed ({source or 'youtube'}): {e}")
-    return None
+        nid = getattr(node, "identifier", "default")
+        print(f"[Music] Search failed ({source or 'youtube'} @ {nid}): {e}")
+        record_node_failure(node, f"search: {e}", cooldown=30.0)
+        return None, True
 
 
-async def search_track(query: str):
-    """Search for one track/playlist. Direct links use YouTube/default only. Text queries start
-    YouTube and SoundCloud together, prefer YouTube when it answers, and cancel the loser so a
-    slow/hung source can never hold ,play hostage for long."""
-    is_direct_link = query.strip().lower().startswith(("http://", "https://"))
-    results = None
-    if is_direct_link:
-        results = await _search_source(query)
-    else:
-        yt_task = asyncio.create_task(_search_source(query))
-        sc_task = asyncio.create_task(_search_source(query, "scsearch"))
-        try:
-            results = await yt_task
-            if not results:
-                results = await sc_task
-        finally:
-            for task in (yt_task, sc_task):
-                if not task.done():
-                    task.cancel()
-            for task in (yt_task, sc_task):
-                try:
-                    await task
-                except (asyncio.CancelledError, Exception):
-                    pass
+def _search_node_candidates(preferred_node=None) -> list:
+    from .node import ranked_connected_nodes
+
+    candidates = ranked_connected_nodes(include_cooled_down=True)
+    if preferred_node is not None:
+        pref_id = getattr(preferred_node, "identifier", None)
+        pref_match = [n for n in candidates if getattr(n, "identifier", None) == pref_id]
+        if pref_match and pref_match[0] in candidates:
+            candidates = pref_match + [n for n in candidates if getattr(n, "identifier", None) != pref_id]
+    if not candidates:
+        return [None]
+    return candidates[:_MAX_SEARCH_NODES]
+
+
+def _pick_search_result(results):
     if not results:
         return None
     if isinstance(results, wavelink.Playlist):
@@ -693,35 +984,92 @@ async def search_track(query: str):
     except (TypeError, IndexError):
         return None
 
-async def search_tracks(query: str, limit: int = 10):
-    """Returns a de-duplicated list of individual tracks (YouTube first, topped up from SoundCloud). Never raises."""
+
+async def search_track(query: str, *, preferred_node=None, source_only: str | None = None):
+    """Search for one track/playlist across ranked healthy Lavalink nodes.
+    Direct links try each node in order. Text queries search YouTube and SoundCloud in parallel
+    per node, prefer YouTube when it answers, cancel the loser, and fall back to the next node
+    on errors/timeouts or empty results."""
+    is_direct_link = query.strip().lower().startswith(("http://", "https://"))
+    candidates = _search_node_candidates(preferred_node)
+    sc_backup = None
+
+    for node in candidates:
+        if is_direct_link or source_only:
+            results, _had_err = await _search_source(query, source=None if is_direct_link else source_only, node=node)
+            picked = _pick_search_result(results)
+            if picked is not None:
+                return picked
+            continue
+
+        yt_task = asyncio.create_task(_search_source(query, None, node=node))
+        sc_task = asyncio.create_task(_search_source(query, "scsearch", node=node))
+        yt_res, yt_err = None, False
+        sc_res, sc_err = None, False
+        try:
+            yt_res, yt_err = await yt_task
+            picked_yt = _pick_search_result(yt_res)
+            if picked_yt is not None:
+                return picked_yt
+            sc_res, sc_err = await sc_task
+            picked_sc = _pick_search_result(sc_res)
+            if picked_sc is not None:
+                if not yt_err:
+                    return picked_sc
+                if sc_backup is None:
+                    sc_backup = picked_sc
+        finally:
+            for task in (yt_task, sc_task):
+                if not task.done():
+                    task.cancel()
+            for task in (yt_task, sc_task):
+                try:
+                    await task
+                except (asyncio.CancelledError, Exception):
+                    pass
+
+        # If this node returned cleanly with nothing on either source, keep trying backups.
+        if sc_backup is not None and not sc_err:
+            continue
+    return sc_backup
+
+
+async def search_tracks(query: str, limit: int = 10, *, preferred_node=None):
+    """Returns a de-duplicated list of individual tracks (YouTube first, topped up from SoundCloud),
+    falling back to alternate healthy Lavalink nodes when needed. Never raises."""
     query = (query or "").strip()
     limit = max(1, int(limit or 10))
     if not query:
         return []
 
-    async def _one(**kw):
-        try:
-            res = await asyncio.wait_for(wavelink.Playable.search(query, **kw), timeout=SEARCH_TIMEOUT)
-        except Exception as e:
-            print(f"[Music] search {kw or 'default'} failed: {e}")
+    async def _one(node, source=None):
+        res, _err = await _search_source(query, source=source, node=node)
+        if not res or isinstance(res, wavelink.Playlist):
             return []
-        return [] if isinstance(res, wavelink.Playlist) else list(res or [])
+        try:
+            return list(res)
+        except TypeError:
+            return [res]
 
-    yt = await _one()
-    found = yt[:limit]
-    if len(found) < 5:
-        seen_keys = set()
-        for t in found:
-            key = (str(getattr(t, "title", "")).lower().strip(), getattr(t, "length", 0) // 5000)
-            seen_keys.add(key)
-        for t in await _one(source="scsearch"):
-            key = (str(getattr(t, "title", "")).lower().strip(), getattr(t, "length", 0) // 5000)
-            if key not in seen_keys:
-                seen_keys.add(key)
-                found.append(t)
-            if len(found) >= limit:
-                break
+    found = []
+    for node in _search_node_candidates(preferred_node):
+        yt = await _one(node)
+        found = yt[:limit]
+        if len(found) < 5:
+            seen_keys = {
+                (str(getattr(t, "title", "")).lower().strip(), (getattr(t, "length", 0) or 0) // 5000)
+                for t in found
+            }
+            for t in await _one(node, source="scsearch"):
+                key = (str(getattr(t, "title", "")).lower().strip(), (getattr(t, "length", 0) or 0) // 5000)
+                if key not in seen_keys:
+                    seen_keys.add(key)
+                    found.append(t)
+                if len(found) >= limit:
+                    break
+        if found:
+            break
+
     seen, out = set(), []
     for t in found:
         title = str(getattr(t, "title", "") or "").lower().strip()

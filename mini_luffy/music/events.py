@@ -155,34 +155,96 @@ async def on_wavelink_track_exception(payload: wavelink.TrackExceptionEventPaylo
         return
     track = payload.track
     title = getattr(track, "title", None) or "Unknown track"
-    guild_id = player.guild.id
+    guild = getattr(player, "guild", None)
+    guild_id = getattr(guild, "id", None)
+    if guild_id is None:
+        return
     print(f"[Music] Track exception on '{title}': {payload.exception}")
     cancel_now_playing_updates(guild_id)
     stop_live(guild_id)
 
-    # YouTube often refuses server IPs ("This video requires login"). Instead of dropping the song,
-    # find the same song on SoundCloud once and play that.
-    from .player import _same_track
+    failed_node = getattr(player, "node", None)
+    from .node import (
+        ensure_lavalink_connected,
+        ranked_connected_nodes,
+        record_node_failure,
+        record_node_success,
+    )
+    from .player import _same_track, reconnect_player, resolve_track_on_node, safe_start_playback, search_track
+
+    record_node_failure(failed_node, f"track exception: {payload.exception}", cooldown=30.0)
+
+    def _still_same_session(active_player) -> bool:
+        if active_player is None or not getattr(active_player, "connected", False):
+            return False
+        if getattr(guild, "voice_client", None) is not active_player:
+            return False
+        cur = getattr(active_player, "current", None)
+        return cur is None or _same_track(cur, track)
+
     if not _is_fallback(track):
+        # 1. Try replaying the exact song on an alternate healthy Lavalink node first (beats IP bans/login walls).
+        try:
+            await ensure_lavalink_connected(allow_fallback=True, try_more=True)
+            if not _still_same_session(player):
+                return
+            alt_nodes = ranked_connected_nodes(exclude=failed_node, include_cooled_down=False)
+            for alt_node in alt_nodes[:2]:
+                alt_track = await resolve_track_on_node(track, alt_node)
+                if not _still_same_session(player):
+                    return
+                if alt_track is None:
+                    continue
+                alt_track.extras = {"requester": track_requester(track), "fallback": True}
+                target_channel = getattr(player, "channel", None)
+                if target_channel is None:
+                    break
+                player = await reconnect_player(
+                    guild,
+                    target_channel,
+                    home=getattr(player, "home", None),
+                    old_player=player,
+                    exclude_nodes=failed_node,
+                    preferred_node=alt_node,
+                )
+                player, _ = await safe_start_playback(
+                    player,
+                    alt_track,
+                    guild=guild,
+                    channel=target_channel,
+                    home=getattr(player, "home", None),
+                )
+                record_node_success(getattr(player, "node", None))
+                alt_id = getattr(getattr(player, "node", None), "identifier", "backup node")
+                await _notify_home(
+                    player,
+                    f"{EMOJI['warn_anim']} **{title[:80]}** failed on `{getattr(failed_node, 'identifier', 'node')}` — switched to `{alt_id}`.",
+                )
+                return
+        except Exception as e:
+            print(f"[Music] Alternate-node track recovery failed: {e!r}")
+
+        # 2. Fall back to SoundCloud across ranked healthy nodes (often works when YouTube blocks playback).
         try:
             query = f"{title} {getattr(track, 'author', '') or ''}".strip()
-            found = await asyncio.wait_for(wavelink.Playable.search(query, source="scsearch"), timeout=12)
+            alt = await search_track(query, preferred_node=getattr(player, "node", None), source_only="scsearch")
             # Re-check after awaiting search so we never hijack a track the user switched to or stopped.
-            if not getattr(player, "connected", False):
+            if not _still_same_session(player):
                 return
-            cur = getattr(player, "current", None)
-            if cur is not None and not _same_track(cur, track):
-                return
-            alt = None
-            if found and not isinstance(found, wavelink.Playlist):
-                if isinstance(found, (list, tuple)):
-                    alt = found[0] if found else None
-                else:
-                    alt = found
             if alt is not None and not isinstance(alt, wavelink.Playlist):
                 alt.extras = {"requester": track_requester(track), "fallback": True}
                 try:
-                    await player.play(alt, paused=False)
+                    target_channel = getattr(player, "channel", None)
+                    if target_channel is not None:
+                        player, _ = await safe_start_playback(
+                            player,
+                            alt,
+                            guild=guild,
+                            channel=target_channel,
+                            home=getattr(player, "home", None),
+                        )
+                    else:
+                        await player.play(alt, paused=False)
                 except Exception:
                     try:
                         async with player.queue_lock:
@@ -204,7 +266,17 @@ async def on_wavelink_track_exception(payload: wavelink.TrackExceptionEventPaylo
                 if player.queue.mode is wavelink.QueueMode.loop:
                     player.queue.mode = wavelink.QueueMode.normal
                 next_track = player.queue.get()
-            await player.play(next_track, paused=False)
+            target_channel = getattr(player, "channel", None)
+            if target_channel is not None:
+                player, _ = await safe_start_playback(
+                    player,
+                    next_track,
+                    guild=guild,
+                    channel=target_channel,
+                    home=getattr(player, "home", None),
+                )
+            else:
+                await player.play(next_track, paused=False)
             await _notify_home(player, f"{EMOJI['warn_anim']} **{title[:80]}** failed to play - skipping to **{next_track.title[:80]}**.")
         except Exception as e:
             if next_track is not None:
@@ -231,13 +303,38 @@ async def on_wavelink_track_stuck(payload: wavelink.TrackStuckEventPayload):
     player: LuffyPlayer = payload.player
     if not player:
         return
+    track = getattr(payload, "track", None)
     threshold = getattr(payload, "threshold", getattr(payload, "threshold_ms", None))
-    title = getattr(getattr(payload, "track", None), "title", None) or "Unknown track"
+    title = getattr(track, "title", None) or "Unknown track"
     node = getattr(player, "node", None)
-    from .node import node_health_snapshot
+    guild = getattr(player, "guild", None)
+    from .node import node_health_snapshot, ranked_connected_nodes, record_node_failure, switch_player_node
+    from .player import _same_track
+
+    record_node_failure(node, f"track stuck ({threshold}ms)", cooldown=35.0)
     snap = node_health_snapshot(node) if node is not None else {"id": "unknown", "cpu_pct": None}
     cpu_bit = f", cpu={snap['cpu_pct']}%" if snap["cpu_pct"] is not None else ""
     print(f"[Music] Track stuck: {title} (threshold {threshold}ms, node={snap['id']}{cpu_bit})")
+
+    if (
+        guild is not None
+        and getattr(guild, "voice_client", None) is player
+        and track is not None
+        and not _is_fallback(track)
+        and ranked_connected_nodes(exclude=node, include_cooled_down=False)
+    ):
+        try:
+            ok, msg = await switch_player_node(player, exclude=node)
+            if ok:
+                await _notify_home(player, f"{EMOJI['warn_anim']} **{title[:80]}** got stuck — {msg}")
+                return
+        except Exception as e:
+            print(f"[Music] Node switch on stuck track failed: {e!r}")
+
+    if guild is not None and getattr(guild, "voice_client", None) is not player:
+        return
+    if track is not None and getattr(player, "current", None) is not None and not _same_track(player.current, track):
+        return
     await _notify_home(
         player,
         f"{EMOJI['warn_anim']} **{title[:80]}** got stuck on `{snap['id']}` — skipping...",
@@ -262,8 +359,14 @@ async def on_wavelink_websocket_closed(payload):
     if code == 1000 and not by_remote:
         return
     guild = getattr(player, "guild", None)
+    active = getattr(guild, "voice_client", None) if guild is not None else None
+    if active is not None and active is not player:
+        return  # stale close event from an already-replaced player during reconnect
     guild_id = getattr(guild, "id", "unknown")
     print(f"[Music] Voice websocket closed for guild {guild_id} (code={code}, by_remote={by_remote}, reason={reason!r}) — marking for fresh reconnect.")
+    if code in (4006, 4009, 4015, 1006):
+        from .node import record_node_failure
+        record_node_failure(getattr(player, "node", None), f"voice ws closed ({code})", cooldown=20.0)
     mark_player_needs_fresh_voice(player, f"voice websocket closed ({code})")
     if guild is not None and not getattr(player, "playing", False):
         player._last_idle_at = time.monotonic()

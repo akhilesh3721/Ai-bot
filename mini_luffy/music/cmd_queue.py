@@ -132,7 +132,7 @@ async def handle_song_request(message):
 
     player.home = message.channel
     try:
-        result = await search_track(query)
+        result = await search_track(query, preferred_node=getattr(player, "node", None))
     except Exception as e:
         print(f"Song request search failed: {e!r}")
         result = None

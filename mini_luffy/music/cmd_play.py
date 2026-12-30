@@ -159,7 +159,9 @@ async def run_search_panel(target, query: str, *, ephemeral: bool = False):
             return await target.response.send_message(content=content, embed=embed, view=view, ephemeral=ephemeral)
         return await target.send(content=content, embed=embed, view=view)
 
-    entries = await search_tracks(query, limit=10)
+    guild = getattr(target, "guild", None)
+    pref_node = getattr(getattr(guild, "voice_client", None), "node", None) if guild is not None else None
+    entries = await search_tracks(query, limit=10, preferred_node=pref_node)
     if not entries:
         await send_msg(f"{EMOJI['cross']} No results for **{query[:60]}**. Try `,play` for direct links or playlists.")
         return
@@ -362,7 +364,7 @@ async def play(ctx, *, query: str):
         return
 
     async with ctx.typing():
-        result = await search_track(query)
+        result = await search_track(query, preferred_node=getattr(player, "node", None))
 
     if result is None or (isinstance(result, wavelink.Playlist) and not result.tracks):
         await ctx.send(f"{EMOJI['cross']} Couldn't find that: {query}")
@@ -457,7 +459,7 @@ async def playnext(ctx, *, query: str):
         return
 
     async with ctx.typing():
-        result = await search_track(query)
+        result = await search_track(query, preferred_node=getattr(player, "node", None))
     if result is None or isinstance(result, wavelink.Playlist):
         await ctx.send(f"{EMOJI['cross']} Couldn't find that: {query}")
         return
@@ -546,7 +548,7 @@ async def _start_ambience(ctx_or_inter, preset_key: str):
     if player is None:
         return
     query, emoji, _desc = AMBIENCE_PRESETS[preset_key]
-    result = await search_track(query)
+    result = await search_track(query, preferred_node=getattr(player, "node", None))
     if result is None or isinstance(result, wavelink.Playlist):
         await notify(f"{EMOJI['cross']} Couldn't find ambience for **{preset_key}**.")
         return
