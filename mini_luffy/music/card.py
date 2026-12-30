@@ -45,10 +45,12 @@ _ENDED_ACCENT = (110, 118, 134)   # Muted Slate
 # Track URL -> (PIL.Image or None, accent_rgb)
 _ARTWORK_CACHE = {}
 _ARTWORK_CACHE_LIMIT = 64
+_ARTWORK_MAX_BYTES = 5 * 1024 * 1024
 _ARTWORK_TIMEOUT = aiohttp.ClientTimeout(total=3, connect=1.5, sock_read=2)
 _ARTWORK_SESSION: aiohttp.ClientSession | None = None
 # Track key -> accent_rgb so embed builder matches the generated PNG without refetching
 _TRACK_ACCENT_CACHE = {}
+_TRACK_ACCENT_CACHE_LIMIT = 128
 
 
 def _load_font(size, bold=True):
@@ -124,13 +126,25 @@ def _track_key(track):
     return str(getattr(track, "encoded", None) or getattr(track, "uri", None) or getattr(track, "title", ""))
 
 
+def _cache_track_accent(key, accent):
+    if not key:
+        return
+    if key in _TRACK_ACCENT_CACHE:
+        _TRACK_ACCENT_CACHE.pop(key, None)
+    elif len(_TRACK_ACCENT_CACHE) >= _TRACK_ACCENT_CACHE_LIMIT:
+        _TRACK_ACCENT_CACHE.pop(next(iter(_TRACK_ACCENT_CACHE)), None)
+    _TRACK_ACCENT_CACHE[key] = accent
+
+
 def get_track_accent_rgb(track):
     """Cached RGB accent for a track (falls back to Studio Emerald)."""
     return _TRACK_ACCENT_CACHE.get(_track_key(track), _DEFAULT_ACCENT)
 
 
 def _cache_artwork(url, image, accent):
-    if len(_ARTWORK_CACHE) >= _ARTWORK_CACHE_LIMIT and url not in _ARTWORK_CACHE:
+    if url in _ARTWORK_CACHE:
+        _ARTWORK_CACHE.pop(url, None)
+    elif len(_ARTWORK_CACHE) >= _ARTWORK_CACHE_LIMIT:
         _ARTWORK_CACHE.pop(next(iter(_ARTWORK_CACHE)), None)
     _ARTWORK_CACHE[url] = (image, accent)
 
@@ -153,21 +167,25 @@ async def _fetch_artwork(url):
     if not url:
         return None, _DEFAULT_ACCENT
     if url in _ARTWORK_CACHE:
-        cached, accent = _ARTWORK_CACHE[url]
+        cached, accent = _ARTWORK_CACHE.pop(url)
+        _ARTWORK_CACHE[url] = (cached, accent)
         return (cached.copy() if cached is not None else None), accent
     try:
         session = _get_artwork_session()
         async with session.get(url) as resp:
             if resp.status != 200:
-                _cache_artwork(url, None, _DEFAULT_ACCENT)
                 return None, _DEFAULT_ACCENT
-            data = await resp.read()
+            cl = getattr(resp, "content_length", None)
+            if cl and cl > _ARTWORK_MAX_BYTES:
+                return None, _DEFAULT_ACCENT
+            data = await resp.content.read(_ARTWORK_MAX_BYTES + 1)
+            if len(data) > _ARTWORK_MAX_BYTES:
+                return None, _DEFAULT_ACCENT
         image, accent = await asyncio.to_thread(_decode_artwork, data)
         _cache_artwork(url, image, accent)
         return image.copy(), accent
     except Exception as e:
         print(f"Failed to fetch artwork: {e}")
-        _cache_artwork(url, None, _DEFAULT_ACCENT)
         return None, _DEFAULT_ACCENT
 
 
@@ -195,7 +213,7 @@ def _detail_chips(player, ended=False):
         return chips
     guild = getattr(player, "guild", None)
     gid = getattr(guild, "id", None)
-    chips.append((f"VOL {int(player.volume)}%", False))
+    chips.append((f"VOL {int(player.volume or 0)}%", False))
     mode = getattr(getattr(player, "queue", None), "mode", None)
     if mode == wavelink.QueueMode.loop:
         chips.append(("LOOP TRACK", True))
@@ -295,7 +313,7 @@ async def generate_now_playing_card(track, position_ms, requester, player=None, 
     """Studio Glass Vinyl Card (900x280): adaptive album-art glow, vinyl disc peek, glass chips,
     and deterministic SoundCloud-style waveform progress bar. Heavy Pillow work runs off-loop."""
     art, art_accent = await _fetch_artwork(getattr(track, "artwork", None))
-    _TRACK_ACCENT_CACHE[_track_key(track)] = art_accent
+    _cache_track_accent(_track_key(track), art_accent)
 
     is_stream = bool(getattr(track, "is_stream", False))
     is_paused = player is not None and bool(getattr(player, "paused", False))
@@ -563,9 +581,9 @@ def _render_card_sync(
         total_text = "∞"
     else:
         rem = max(0, duration_ms - position_ms)
-        mid_text = f"-{format_duration(rem)} left"
+        mid_text = f"-{format_duration(rem)} left" if rem > 0 else "0:00"
         mid_color = (*_mix(accent, (255, 255, 255), 0.42), 255)
-        total_text = format_duration(duration_ms)
+        total_text = format_duration(duration_ms) if duration_ms > 0 else "—"
 
     mid_w = draw.textlength(mid_text, font=time_font)
     mid_x = text_x + (total_wave_w - mid_w) / 2
@@ -746,27 +764,45 @@ def cancel_now_playing_updates(guild_id):
 
 async def _render_card_edit(view, player, interaction=None):
     """Rebuilds the card image + both embeds for whatever is playing right now and edits the live message."""
+    from .player import _same_track
     track = player.current
-    if not track or not view or (interaction is None and not view.message):
+    guild = getattr(player, "guild", None)
+    guild_id = getattr(guild, "id", None)
+    if (
+        not track
+        or not view
+        or getattr(view, "_now_playing_disabled", False)
+        or (interaction is None and not view.message)
+    ):
         return False
-    buffer = await generate_now_playing_card(track, player.position, track_requester(track), player)
-    if getattr(player, "current", None) is not track:
-        return False  # track changed while artwork/card rendered
+    buffer = await generate_now_playing_card(track, int(player.position or 0), track_requester(track), player)
+    if (
+        getattr(view, "_now_playing_disabled", False)
+        or (guild_id is not None and now_playing_views.get(guild_id) is not view)
+        or not _same_track(getattr(player, "current", None), track)
+    ):
+        return False  # view disabled, replaced, or track changed while artwork/card rendered
     view._last_track = track
     view.sync(player)
     file = discord.File(buffer, filename="now_playing.png")
     embeds = build_now_playing_embeds(player, track)
-    if interaction is not None:
+    inter_msg = getattr(interaction, "message", None) if interaction is not None else None
+    view_msg = getattr(view, "message", None)
+    use_inter_edit = (
+        interaction is not None
+        and (view_msg is None or (inter_msg is not None and getattr(inter_msg, "id", None) == getattr(view_msg, "id", None)))
+    )
+    if use_inter_edit:
         try:
             await interaction.edit_original_response(embeds=embeds, view=view, attachments=[file])
         except Exception:
-            if view.message:
+            if view_msg:
                 file = discord.File(BytesIO(buffer.getvalue()), filename="now_playing.png")
-                await view.message.edit(embeds=embeds, view=view, attachments=[file])
+                await view_msg.edit(embeds=embeds, view=view, attachments=[file])
             else:
                 raise
     else:
-        await view.message.edit(embeds=embeds, view=view, attachments=[file])
+        await view_msg.edit(embeds=embeds, view=view, attachments=[file])
     return True
 
 
@@ -792,13 +828,25 @@ def schedule_now_playing_updates(player: LuffyPlayer):
             await asyncio.sleep(CARD_UPDATE_INTERVAL)
             if not getattr(player, "connected", False):
                 return
+            if getattr(getattr(player, "guild", None), "voice_client", None) is not player:
+                return
             if player.paused:
                 continue
             if not player.playing or not player.current or not _same_track(player.current, expected):
                 return
+            view = now_playing_views.get(guild_id)
+            if view is None or getattr(view, "_now_playing_disabled", False):
+                return
             try:
-                await _render_card_edit(now_playing_views.get(guild_id), player)
-                failures = 0
+                ok = await _render_card_edit(view, player)
+                if not ok:
+                    if not _same_track(getattr(player, "current", None), expected) or getattr(view, "_now_playing_disabled", False):
+                        return
+                    failures += 1
+                    if failures >= 3:
+                        return
+                else:
+                    failures = 0
             except discord.NotFound:
                 return
             except Exception as e:
@@ -856,6 +904,7 @@ async def disable_now_playing(guild_id, *, ended_label="ENDED", player=None):
 
 async def send_now_playing(player: LuffyPlayer, track):
     """Posts the two-container Studio Glass now-playing message. Always builds a fresh control view."""
+    from .player import _same_track
     from .views import MusicControlView  # lazy: views.py imports this module
     guild_id = player.guild.id
     channel = player.home
@@ -863,20 +912,16 @@ async def send_now_playing(player: LuffyPlayer, track):
         return
 
     current = getattr(player, "current", None)
-    if current is not None and current is not track:
-        try:
-            same = bool(getattr(current, "encoded", None)) and current.encoded == getattr(track, "encoded", None)
-        except Exception:
-            same = False
-        if not same:
-            return
+    if current is not None and not _same_track(current, track):
+        return
+    if current is not None:
         track = current
 
-    card_buffer = await generate_now_playing_card(track, player.position, track_requester(track), player)
+    card_buffer = await generate_now_playing_card(track, int(player.position or 0), track_requester(track), player)
     card_bytes = card_buffer.getvalue()
     embeds = build_now_playing_embeds(player, track)
 
-    if getattr(player, "current", None) is not track:
+    if not _same_track(getattr(player, "current", None), track):
         return
 
     view = MusicControlView(guild_id)
@@ -890,8 +935,11 @@ async def send_now_playing(player: LuffyPlayer, track):
     sr = songrequest_channels.get(guild_id)
     if sr and sr.get("channel_id") == getattr(channel, "id", None):
         msg = None
+        sr_msg_id = sr.get("message_id")
         try:
-            msg = await channel.fetch_message(sr["message_id"])
+            if not sr_msg_id:
+                raise ValueError("Missing songrequest message_id")
+            msg = await channel.fetch_message(sr_msg_id)
             await msg.edit(embeds=embeds, view=view, attachments=[_new_file()])
         except Exception as e:
             print(f"[Music] songrequest now-playing edit failed, sending a new one: {e!r}")
@@ -902,6 +950,9 @@ async def send_now_playing(player: LuffyPlayer, track):
             except Exception as e2:
                 print(f"[Music] Failed to send songrequest now-playing card: {e2!r}")
                 return
+        if not _same_track(getattr(player, "current", None), track):
+            view.stop()
+            return
         view.message = msg
         now_playing_views[guild_id] = view
         if old_view and old_view is not view:
@@ -921,6 +972,13 @@ async def send_now_playing(player: LuffyPlayer, track):
         msg = await channel.send(embeds=embeds, view=view, file=_new_file())
     except Exception as e:
         print(f"[Music] Failed to send now-playing card: {e!r}")
+        return
+    if not _same_track(getattr(player, "current", None), track):
+        try:
+            await msg.delete()
+        except Exception:
+            pass
+        view.stop()
         return
     view.message = msg
     now_playing_views[guild_id] = view

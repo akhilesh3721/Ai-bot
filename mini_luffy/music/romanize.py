@@ -124,11 +124,15 @@ def _render_devanagari(units):
                 v = ""
             else:
                 v = "a"
-        if v == "aa" and idx == n - 1 and c:  # word-final long aa -> "a" (mera, tera, kya)
-            v = "a"
+        # Detect Devanagari conjunct ज्ञ (ज् + ञ) directly from parsed units
+        if idx + 1 < n and orig == "ज" and flag == "virama" and units[idx + 1][3] == "ञ":
+            out.append("g")
+            continue
+        if idx > 0 and orig == "ञ" and units[idx - 1][3] == "ज" and units[idx - 1][2] == "virama":
+            out.append("y" + v)
+            continue
         out.append(c + v)
-    word = "".join(out)
-    return word.replace("jn", "gy") if "ज्ञ" in "".join(u[3] for u in units) else word
+    return "".join(out)
 
 
 def _render_malayalam(units):
@@ -183,7 +187,7 @@ def _render_tamil(units):
 
 
 _RENDER = {"devanagari": _render_devanagari, "malayalam": _render_malayalam, "tamil": _render_tamil}
-_RUN = re.compile("[ऀ-ॿ஀-௿ഀ-ൿ​-‍]+")
+_RUN = re.compile(r"[\u0900-\u097F\u200B-\u200D]+|[\u0B80-\u0BFF\u200B-\u200D]+|[\u0D00-\u0D7F\u200B-\u200D]+")
 
 
 def rule_romanize(text: str) -> str:
@@ -198,7 +202,7 @@ def rule_romanize(text: str) -> str:
 
 
 # --- LLM layer -------------------------------------------------------------------------------------------
-_CACHE: "OrderedDict[str, list[str]]" = OrderedDict()
+_CACHE: "OrderedDict[tuple[bool, str], list[str]]" = OrderedDict()
 _CACHE_MAX = 60
 MAX_LLM_LINES = 160
 
@@ -235,16 +239,18 @@ async def romanize_lines(lines: list[str], use_llm: bool = True) -> list[str]:
     """Romanize each line. Order and count are preserved. Never raises: any LLM problem falls back to the rules."""
     if not any(has_indic(l) for l in lines):
         return list(lines)
-    key = "\n".join(lines)
+    joined = "\n".join(lines)
+    key = (bool(use_llm), joined)
     if key in _CACHE:
         _CACHE.move_to_end(key)
         return list(_CACHE[key])
 
     result = [rule_romanize(l) for l in lines]  # baseline for every line
+    llm_failed = False
     if use_llm:
         # send only lines that actually contain Indic script (saves tokens), capped for very long songs
         targets = [i for i, l in enumerate(lines) if has_indic(l)][:MAX_LLM_LINES]
-        script = detect_script(key)
+        script = detect_script(joined)
         try:
             got = await _llm_romanize([lines[i] for i in targets], SCRIPT_LABEL.get(script, "Hinglish"))
             for pos, i in enumerate(targets):
@@ -253,9 +259,11 @@ async def romanize_lines(lines: list[str], use_llm: bool = True) -> list[str]:
                 if text and not has_indic(text):
                     result[i] = text
         except Exception as e:
+            llm_failed = True
             print(f"[Music] LLM romanize failed, using rules: {e!r}")
 
-    _CACHE[key] = list(result)
-    while len(_CACHE) > _CACHE_MAX:
-        _CACHE.popitem(last=False)
+    if not llm_failed:
+        _CACHE[key] = list(result)
+        while len(_CACHE) > _CACHE_MAX:
+            _CACHE.popitem(last=False)
     return result

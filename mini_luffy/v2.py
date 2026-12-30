@@ -1,6 +1,6 @@
 import discord
 
-from .embeds import DEFAULT_EMBED_COLOR, EMBED_BRAND, EMBED_FOOTER, style_embed, text_embed
+from .embeds import DEFAULT_EMBED_COLOR, EMBED_BRAND, EMBED_FOOTER, safe_md_link, style_embed, text_embed
 
 
 # --- COMPONENTS V2 LAYER ---
@@ -19,6 +19,8 @@ if not hasattr(discord.ui, "LayoutView") or not hasattr(discord.ui, "Container")
 MISSING = discord.utils.MISSING
 NO_MENTIONS = discord.AllowedMentions.none()
 V2_TEXT_BUDGET = 3800  # Discord caps the combined text of one V2 message at 4000 characters
+V2_MAX_COMPONENTS = 40
+V2_MAX_TOP_LEVEL = 10
 MAX_INLINE_PER_LINE = 3
 # Neutral obsidian glass card look (no loud colored left accent bar) matching modern Discord V2 cards.
 CONTAINER_USE_ACCENT = False
@@ -118,7 +120,7 @@ def embed_to_components(embed, _state=None):
     desc_str = str(embed.description).strip() if embed.description and str(embed.description).strip() else ""
 
     if title_str:
-        rendered_title = f"[{_escape_link_label(title_str)}]({embed.url})" if embed.url else title_str
+        rendered_title = safe_md_link(title_str, embed.url, limit=None) if embed.url else title_str
     else:
         rendered_title = ""
 
@@ -151,7 +153,7 @@ def embed_to_components(embed, _state=None):
         hdr = text(header_line)
         if hdr:
             items.append(discord.ui.TextDisplay(hdr))
-            if body_parts or embed.fields:
+            if (body_parts or embed.fields) and state["left"] > 0:
                 items.append(_make_separator(visible=True, large=False))
 
     main = text("\n\n".join(body_parts)) if body_parts else ""
@@ -233,6 +235,16 @@ def panel_button(*, label=None, emoji=None, style=discord.ButtonStyle.secondary,
     return decorator
 
 
+def _count_component_cost(item) -> int:
+    if isinstance(item, discord.ui.Section):
+        return 1 + len(getattr(item, "children", ()) or ()) + (1 if getattr(item, "accessory", None) is not None else 0)
+    if isinstance(item, discord.ui.ActionRow):
+        return 1 + len(getattr(item, "children", ()) or ())
+    if isinstance(item, discord.ui.Container):
+        return 1 + sum(_count_component_cost(c) for c in (getattr(item, "children", ()) or ()))
+    return 1
+
+
 class LuffyPanel(discord.ui.LayoutView):
     """A Components V2 card: one Container holding the embed-style text plus the controls.
 
@@ -246,11 +258,12 @@ class LuffyPanel(discord.ui.LayoutView):
 
     def __init_subclass__(cls, **kwargs):
         super().__init_subclass__(**kwargs)
-        cls.__panel_buttons__ = [
-            (name, member.__panel_button__)
-            for name, member in cls.__dict__.items()
-            if callable(member) and hasattr(member, "__panel_button__")
-        ]
+        collected = {}
+        for base in reversed(cls.__mro__):
+            for name, member in base.__dict__.items():
+                if callable(member) and hasattr(member, "__panel_button__"):
+                    collected[name] = member.__panel_button__
+        cls.__panel_buttons__ = list(collected.items())
 
     def __init__(self, *, timeout=180.0, embed=None, embeds=None):
         self.controls = []  # set before the base __init__ so add_item() is safe during setup
@@ -323,7 +336,7 @@ class LuffyPanel(discord.ui.LayoutView):
         return embed_to_components(embed, _state=_state)
 
     def render(self):
-        """Rebuild the Container(s) from the current embed(s) and control states."""
+        """Rebuild the Container(s) from the current embed(s) and control states within Discord V2 limits."""
         self.clear_items()
         if hasattr(self, "_total_children"):
             self._total_children = 0  # keep discord.py's component counter honest across re-renders
@@ -332,24 +345,40 @@ class LuffyPanel(discord.ui.LayoutView):
         split = bool(getattr(self, "split_containers", False)) and len(embeds) > 1
         keep_accent = bool(getattr(self, "keep_accent", False))
         shared_state = {"left": V2_TEXT_BUDGET}
+        control_cost = (1 + sum(1 + len(r) for r in rows)) if rows else 0
+        budget = {"comp_left": max(0, V2_MAX_COMPONENTS - control_cost)}
+
+        def _try_add(container, part):
+            cost = _count_component_cost(part)
+            if budget["comp_left"] - cost < 0:
+                return False
+            container.add_item(part)
+            budget["comp_left"] -= cost
+            return True
 
         if not split:
+            budget["comp_left"] = max(0, budget["comp_left"] - 1)
             container = discord.ui.Container(accent_colour=_accent_for(embeds, keep_accent=keep_accent))
             for index, embed in enumerate(embeds):
                 if index:
-                    container.add_item(_make_separator(visible=True, large=False))
+                    _try_add(container, _make_separator(visible=True, large=False))
                 for part in self._embed_parts(embed, _state=shared_state):
-                    container.add_item(part)
+                    if not _try_add(container, part):
+                        break
             if rows:
                 container.add_item(_make_separator(visible=True, large=False))
                 self._add_control_rows(container, rows)
             super().add_item(container)
         else:
             last_container = None
-            for embed in embeds:
+            for embed in embeds[:V2_MAX_TOP_LEVEL]:
+                if budget["comp_left"] < 1:
+                    break
+                budget["comp_left"] -= 1
                 container = discord.ui.Container(accent_colour=_accent_for([embed], keep_accent=keep_accent))
                 for part in self._embed_parts(embed, _state=shared_state):
-                    container.add_item(part)
+                    if not _try_add(container, part):
+                        break
                 super().add_item(container)
                 last_container = container
             if rows and last_container is not None:
@@ -387,6 +416,8 @@ def _v2_view_for(content, embed, embeds, view, *, v2_target):
     """Return the LayoutView to send instead of content/embeds, or None to leave the call alone."""
     if isinstance(view, discord.ui.View):  # old-style view: cannot be mixed into V2, leave untouched
         return None
+    if isinstance(view, discord.ui.LayoutView) and not isinstance(view, LuffyPanel):
+        return None  # custom LayoutView (e.g. SessionView / ContainerBuilderView): leave untouched
     embed_list = _collect_embeds(embed, embeds)
     has_text = isinstance(content, str) and content != ""
     if not embed_list and not (v2_target and has_text):

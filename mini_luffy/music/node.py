@@ -24,10 +24,11 @@ from .settings import (
 )
 
 _PRIMARY_NODE_IDS = {f"{host}:{port}" for host, port, _password, _ssl in LAVALINK_NODES}
-_node_health: dict[str, dict] = {}  # node.identifier -> health/cooldown tracking
+_node_health: dict[str, dict] = {}  # node.identifier -> health/cooldown/stats/flap tracking
 _last_pool_sweep_at: float = 0.0
 _bg_recovery_task: asyncio.Task | None = None
 _NODE_MAX_COOLDOWN = 300.0
+_FLAP_WINDOW_SECONDS = 180.0
 
 
 def _node_id(node) -> str:
@@ -59,9 +60,21 @@ def _health_entry(node) -> dict:
             "last_error": None,
             "last_ok_at": 0.0,
             "latency_ms": None,
+            "stats": None,
+            "source_cooldowns": {},
+            "flap_times": [],
+            "version": None,
+            "dave_ok": None,
         }
         _node_health[nid] = entry
     return entry
+
+
+def _recent_flap_count(entry: dict) -> int:
+    now = time.monotonic()
+    times = [t for t in (entry.get("flap_times") or []) if (now - t) < _FLAP_WINDOW_SECONDS]
+    entry["flap_times"] = times
+    return len(times)
 
 
 def is_primary_node(node) -> bool:
@@ -77,10 +90,38 @@ def is_node_cooled_down(node) -> bool:
     return time.monotonic() < float(entry.get("cooldown_until", 0.0) or 0.0)
 
 
-def clear_node_health(node):
+def record_node_source_failure(node, source: str, reason: str, *, cooldown: float = 300.0):
+    """Cool down a single broken source (e.g. scsearch) on a node without penalizing healthy
+    sources (e.g. YouTube) on that same node."""
+    if node is None or not source:
+        return
+    entry = _health_entry(node)
+    sc = entry.setdefault("source_cooldowns", {})
+    sc[str(source).lower()] = time.monotonic() + float(cooldown)
+    entry["last_error"] = f"{source}: {reason}"[:140]
+
+
+def is_node_source_cooled_down(node, source: str | None) -> bool:
+    if node is None or not source:
+        return False
+    entry = _node_health.get(_node_id(node))
+    if not entry:
+        return False
+    until = float((entry.get("source_cooldowns") or {}).get(str(source).lower(), 0.0) or 0.0)
+    return time.monotonic() < until
+
+
+def clear_node_health(node, *, preserve_flaps: bool = False):
     if node is None:
         return
     entry = _health_entry(node)
+    flaps = _recent_flap_count(entry) if preserve_flaps else 0
+    if not preserve_flaps:
+        entry["flap_times"] = []
+    # Don't wipe failure/cooldown history for a node actively flapping on reconnect.
+    if flaps >= 2:
+        entry["cooldown_until"] = max(float(entry.get("cooldown_until", 0.0) or 0.0), time.monotonic() + min(120.0, 20.0 * flaps))
+        return
     entry["failures"] = 0
     entry["cooldown_until"] = 0.0
     entry["last_error"] = None
@@ -100,10 +141,13 @@ def record_node_success(node, *, latency_ms: float | None = None):
         entry["latency_ms"] = round(float(latency_ms) if prev is None else (prev * 0.65 + float(latency_ms) * 0.35), 1)
 
 
-def record_node_failure(node, reason: str, *, cooldown: float = 45.0, severe: bool = False):
+def record_node_failure(node, reason: str, *, cooldown: float = 45.0, severe: bool = False, is_disconnect: bool = False):
     if node is None:
         return
     entry = _health_entry(node)
+    if is_disconnect:
+        entry.setdefault("flap_times", []).append(time.monotonic())
+        _recent_flap_count(entry)
     failures = int(entry.get("failures", 0) or 0) + (2 if severe else 1)
     entry["failures"] = min(failures, 10)
     entry["last_error"] = str(reason or "error")[:140]
@@ -131,10 +175,19 @@ def _mark_node_players_stale(node, reason: str):
 def _make_nodes(entries=None):
     source = LAVALINK_NODES if entries is None else entries
     scheme = lambda ssl: "https" if ssl else "http"
-    return [
-        wavelink.Node(identifier=f"{host}:{port}", uri=f"{scheme(ssl)}://{host}:{port}", password=password)
-        for host, port, password, ssl in source
-    ]
+    nodes = []
+    for host, port, password, ssl in source:
+        kw = {
+            "identifier": f"{host}:{port}",
+            "uri": f"{scheme(ssl)}://{host}:{port}",
+            "password": password,
+        }
+        try:
+            node = wavelink.Node(**kw, retries=3)
+        except TypeError:
+            node = wavelink.Node(**kw)
+        nodes.append(node)
+    return nodes
 
 
 def _connected_nodes():
@@ -175,9 +228,26 @@ def node_health_snapshot(node) -> dict:
         "primary": nid in _PRIMARY_NODE_IDS,
         "score": 50.0,
     }
-    stats = getattr(node, "stats", None)
+    stats = entry.get("stats") or getattr(node, "stats", None)
     try:
-        if stats is not None:
+        if isinstance(stats, dict):
+            info["players"] = stats.get("players")
+            info["playing"] = stats.get("playing")
+            cpu = stats.get("cpu") or {}
+            load = cpu.get("lavalink_load")
+            if load is None:
+                load = cpu.get("system_load")
+            if isinstance(load, (int, float)):
+                info["cpu_pct"] = round(max(0.0, float(load)) * 100.0, 1)
+            mem = stats.get("memory") or {}
+            used = mem.get("used")
+            alloc = mem.get("allocated") or mem.get("reservable")
+            if isinstance(used, (int, float)) and isinstance(alloc, (int, float)) and alloc > 0:
+                info["mem_pct"] = round(max(0.0, min(100.0, (used / alloc) * 100.0)), 1)
+            frames = stats.get("frames") or {}
+            info["frame_deficit"] = frames.get("deficit")
+            info["frame_nulled"] = frames.get("nulled")
+        elif stats is not None:
             info["players"] = getattr(stats, "players", None)
             info["playing"] = getattr(stats, "playing", None)
             cpu = getattr(stats, "cpu", None)
@@ -199,6 +269,8 @@ def node_health_snapshot(node) -> dict:
                 info["frame_nulled"] = getattr(frames, "nulled", None)
     except Exception:
         pass
+    flaps = _recent_flap_count(entry) if entry else 0
+    info["flaps"] = flaps
     # Lower score = healthier node for smooth stutter-free audio
     score = 0.0
     if info["cpu_pct"] is not None:
@@ -215,6 +287,8 @@ def node_health_snapshot(node) -> dict:
         score += min(40.0, float(info["latency_ms"]) / 25.0)
     if info["failures"]:
         score += float(info["failures"]) * 25.0
+    if flaps:
+        score += float(flaps) * 60.0
     if cooldown_left > 0:
         score += 1000.0 + cooldown_left
     if info["dave_ok"] is False:
@@ -227,6 +301,7 @@ def node_health_snapshot(node) -> dict:
 
 def ranked_connected_nodes(exclude=None, *, include_cooled_down: bool = True) -> list:
     """Return connected nodes sorted from healthiest to worst (cooled-down nodes last)."""
+    _schedule_stats_refresh()
     excluded = _excluded_ids(exclude)
     candidates = [n for n in _connected_nodes() if _node_id(n) not in excluded]
     if not include_cooled_down:
@@ -314,25 +389,41 @@ async def switch_player_node(player: LuffyPlayer, *, exclude=None, target=None):
     return True, f"Reconnected audio `{old_id}` → **`{active_id}`** at `{position // 1000}s`."
 
 
+async def _wait_node_ready(node, timeout: float = 4.0) -> bool:
+    """Wavelink 3.5.x Pool.connect() returns once the WS handshake opens, before op=ready arrives
+    and sets status=CONNECTED. Poll briefly for CONNECTED before calling a node failed."""
+    deadline = time.monotonic() + max(0.0, timeout)
+    while True:
+        status = getattr(node, "status", None)
+        if status is wavelink.NodeStatus.CONNECTED:
+            return True
+        if status is wavelink.NodeStatus.DISCONNECTED:
+            return False
+        if time.monotonic() >= deadline:
+            return getattr(node, "status", None) is wavelink.NodeStatus.CONNECTED
+        await asyncio.sleep(0.1)
+
+
 async def _connect_all(entries=None, *, skip_known=True, label: str = "primary", timeout: float = 8.0):
     """Tries every configured node on its own, so one dead host never blocks the others.
-    Returns how many nodes are connected afterwards. Existing pool nodes are reconnected separately
-    (wavelink refuses Pool.connect for an identifier already in the Pool)."""
+    Returns how many nodes from ``entries`` are connected afterwards. Existing pool nodes are
+    reconnected separately (wavelink refuses Pool.connect for an identifier already in the Pool)."""
     known = set()
     try:
         known = set(wavelink.Pool.nodes.keys()) if skip_known else set()
     except Exception:
         pass
+    target_ids = {f"{host}:{port}" for host, port, _pw, _ssl in (LAVALINK_NODES if entries is None else entries)}
 
     async def _one(node):
         try:
             await asyncio.wait_for(wavelink.Pool.connect(nodes=[node], client=bot, cache_capacity=None), timeout=timeout)
-            if node.status is wavelink.NodeStatus.CONNECTED:
-                clear_node_health(node)
+            if await _wait_node_ready(node, timeout=4.0):
+                clear_node_health(node, preserve_flaps=True)
                 print(f"✅ Lavalink {label} node connected: {node.identifier}")
             else:
-                record_node_failure(node, "connect did not reach CONNECTED", cooldown=60.0)
-                print(f"❌ Lavalink {label} node failed: {node.identifier}")
+                record_node_failure(node, "connect did not reach CONNECTED", cooldown=45.0)
+                print(f"❌ Lavalink {label} node failed: {node.identifier} (status={getattr(node, 'status', None)})")
         except Exception as e:
             record_node_failure(node, str(e), cooldown=60.0)
             print(f"❌ Lavalink {label} node failed: {node.identifier} ({e})")
@@ -340,27 +431,29 @@ async def _connect_all(entries=None, *, skip_known=True, label: str = "primary",
     todo = [n for n in _make_nodes(entries) if n.identifier not in known]
     if todo:
         await asyncio.gather(*(_one(n) for n in todo))
-    return len(_connected_nodes())
+    return sum(1 for n in _connected_nodes() if _node_id(n) in target_ids)
 
 
-async def connect_lavalink():
+async def connect_lavalink() -> bool:
     """Connect to configured primary Lavalink nodes at startup. If none connect and public
-    fallback is enabled, automatically try FALLBACK_LAVALINK_NODES as a second tier."""
+    fallback is enabled, automatically try FALLBACK_LAVALINK_NODES as a second tier.
+    Returns True if at least one node is connected."""
     global _lavalink_connected
     count = await _connect_all(LAVALINK_NODES, label="primary")
     if count:
         _lavalink_connected = True
         print(f"✅ Lavalink ready: {count}/{len(LAVALINK_NODES)} primary node(s) connected")
-        return
+        return True
     if LAVALINK_USE_PUBLIC_FALLBACK and FALLBACK_LAVALINK_NODES:
         print(f"[Music] Primary Lavalink node(s) unavailable — trying {len(FALLBACK_LAVALINK_NODES)} public fallback node(s)...")
         fb_count = await _connect_all(FALLBACK_LAVALINK_NODES, label="fallback")
-        if fb_count:
+        if fb_count or _connected_nodes():
             _lavalink_connected = True
-            print(f"✅ Lavalink ready on fallback: {fb_count}/{len(FALLBACK_LAVALINK_NODES)} fallback node(s) connected")
-            return
+            print(f"✅ Lavalink ready on fallback: {fb_count}/{len(FALLBACK_LAVALINK_NODES)} fallback node(s) connected ({len(_connected_nodes())} total online)")
+            return True
     _lavalink_connected = False
     print("❌ No Lavalink node connected. Will retry the next time a music command is used.")
+    return False
 
 
 _lavalink_connected = False  # kept in sync by the node ready/closed listeners below
@@ -416,6 +509,7 @@ async def ensure_lavalink_connected(*, allow_fallback: bool = True, try_more: bo
             ]
             if disconnected:
                 await asyncio.wait_for(wavelink.Pool.reconnect(), timeout=10)
+                await asyncio.gather(*(_wait_node_ready(n, timeout=2.5) for n in disconnected))
         except Exception as e:
             print(f"[Music] Lavalink pool reconnect failed: {e!r}")
 
@@ -440,7 +534,8 @@ def _schedule_bg_recovery():
 
     async def _recover():
         try:
-            await ensure_lavalink_connected(allow_fallback=True, try_more=True, force=True)
+            await asyncio.sleep(1.5)
+            await ensure_lavalink_connected(allow_fallback=True, try_more=True, force=False)
         except Exception as e:
             print(f"[Music] Background Lavalink recovery failed: {e!r}")
 
@@ -490,17 +585,70 @@ async def _check_node_version(node):
         pass
 
 
+_STATS_REFRESH_TTL = 45.0
+
+
+async def _refresh_node_stats(node, *, force: bool = False):
+    """Fetch live load/player/frame stats via Lavalink REST /v4/stats (Wavelink 3.5.x has no
+    Node.stats attribute and StatsEventPayload omits .node)."""
+    fetch_stats = getattr(node, "fetch_stats", None)
+    if not callable(fetch_stats):
+        return
+    entry = _health_entry(node)
+    now = time.monotonic()
+    if not force and (now - float(entry.get("stats_at", 0.0) or 0.0)) < _STATS_REFRESH_TTL:
+        return
+    entry["stats_at"] = now
+    try:
+        st = await asyncio.wait_for(fetch_stats(), timeout=5.0)
+        cpu = getattr(st, "cpu", None)
+        mem = getattr(st, "memory", None)
+        frames = getattr(st, "frames", None)
+        entry["stats"] = {
+            "players": getattr(st, "players", None),
+            "playing": getattr(st, "playing", None),
+            "cpu": {
+                "lavalink_load": getattr(cpu, "lavalink_load", None) if cpu is not None else None,
+                "system_load": getattr(cpu, "system_load", None) if cpu is not None else None,
+            },
+            "memory": {
+                "used": getattr(mem, "used", None) if mem is not None else None,
+                "allocated": getattr(mem, "allocated", None) if mem is not None else None,
+                "reservable": getattr(mem, "reservable", None) if mem is not None else None,
+            },
+            "frames": {
+                "deficit": getattr(frames, "deficit", None) if frames is not None else None,
+                "nulled": getattr(frames, "nulled", None) if frames is not None else None,
+            },
+        }
+    except Exception:
+        pass
+
+
+def _schedule_stats_refresh():
+    for node in _connected_nodes():
+        entry = _health_entry(node)
+        if (time.monotonic() - float(entry.get("stats_at", 0.0) or 0.0)) >= _STATS_REFRESH_TTL:
+            try:
+                asyncio.create_task(_refresh_node_stats(node))
+            except RuntimeError:
+                pass
+
+
 @bot.listen()
 async def on_wavelink_node_ready(payload: wavelink.NodeReadyEventPayload):
     global _lavalink_connected
     _lavalink_connected = True
     resumed = getattr(payload, "resumed", False)
-    clear_node_health(payload.node)
+    clear_node_health(payload.node, preserve_flaps=True)
     if not resumed:
         _mark_node_players_stale(payload.node, "node restarted (unresumed)")
-    print(f"✅ Lavalink node ready: {payload.node.identifier} (resumed: {resumed})")
+    flaps = _recent_flap_count(_health_entry(payload.node))
+    flap_note = f", flaps={flaps}" if flaps >= 2 else ""
+    print(f"✅ Lavalink node ready: {payload.node.identifier} (resumed: {resumed}{flap_note})")
     try:
         asyncio.create_task(_check_node_version(payload.node))
+        asyncio.create_task(_refresh_node_stats(payload.node, force=True))
     except RuntimeError:
         pass
 
@@ -509,10 +657,14 @@ async def on_wavelink_node_ready(payload: wavelink.NodeReadyEventPayload):
 async def on_wavelink_node_disconnected(payload):
     global _lavalink_connected
     node = getattr(payload, "node", None)
-    record_node_failure(node, "node disconnected", cooldown=30.0, severe=True)
+    nid = _node_id(node)
+    record_node_failure(node, "node disconnected", cooldown=30.0, severe=True, is_disconnect=True)
     _lavalink_connected = bool(_connected_nodes())
     _mark_node_players_stale(node, "node disconnected")
-    print("⚠️ A Lavalink node disconnected" + ("" if _lavalink_connected else " - no nodes left, attempting fallback recovery."))
+    print(
+        f"⚠️ Lavalink node disconnected: {nid}"
+        + ("" if _lavalink_connected else " - no nodes left, attempting fallback recovery.")
+    )
     if not _healthy_connected_nodes():
         _schedule_bg_recovery()
 

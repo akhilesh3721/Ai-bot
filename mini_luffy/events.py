@@ -3,7 +3,7 @@ import discord
 from memory import bump_interaction, remember_fact, save_memory, set_nickname
 
 from .aigate import ai_allowed, locked_notice_due, locked_text
-from .ai import build_messages, clean_prompt, detect_language_style, filter_cursed_words, is_command_message, is_rate_limited, parse_remember_command, should_respond, strip_custom_emojis
+from .ai import build_messages, clean_prompt, detect_language_style, filter_cursed_words, is_command_message, is_rate_limited, parse_remember_command, resolve_should_respond, strip_custom_emojis
 from .config import (
     BLOCKED_MESSAGE,
     CHANNEL_HISTORY_MSG_CHAR_CAP,
@@ -39,6 +39,83 @@ from .songgame import active_games, handle_song_guess
 from .storage import allowed_channels, blocked_users, channel_history, get_ai_mode, get_guild_prefix
 from .config import EMOJI
 
+import time as _time
+
+_blocked_notice_at: dict[int, float] = {}
+_BLOCKED_NOTICE_COOLDOWN = 60.0
+_NO_MENTIONS = discord.AllowedMentions.none()
+
+
+def _split_discord_message(text: str, limit: int = 2000) -> list[str]:
+    """Split text into <=limit chunks while preserving fenced code blocks across chunks."""
+    text = str(text or "")
+    if len(text) <= limit:
+        return [text] if text else [""]
+    chunks: list[str] = []
+    remaining = text
+    open_fence = ""
+    while remaining:
+        budget = limit - (len(open_fence) + 5 if open_fence else 0)
+        if len(remaining) <= budget:
+            chunk = (f"{open_fence}\n{remaining}" if open_fence else remaining)
+            chunks.append(chunk[:limit])
+            break
+        split_at = remaining.rfind("\n", 0, budget)
+        if split_at < budget // 3:
+            split_at = remaining.rfind(" ", 0, budget)
+        if split_at <= 0:
+            split_at = budget
+        piece = remaining[:split_at]
+        remaining = remaining[split_at:].lstrip("\n")
+        if open_fence:
+            piece = f"{open_fence}\n{piece}"
+        # Track odd number of triple-backtick fences in this piece
+        fences = []
+        for line in piece.splitlines():
+            stripped = line.strip()
+            if stripped.startswith("```"):
+                if fences:
+                    fences.pop()
+                else:
+                    fences.append(stripped)
+        if fences:
+            open_fence = fences[-1]
+            if len(piece) + 4 <= limit:
+                piece = piece + "\n```"
+        else:
+            open_fence = ""
+        chunks.append(piece[:limit])
+    return chunks or [text[:limit]]
+
+
+async def _safe_plain_reply(message, text: str, *, use_reply: bool = True):
+    """Send plain message(s) with AllowedMentions.none(), falling back to channel.send if reply fails."""
+    chunks = _split_discord_message(text, 2000)
+    sent_any = False
+    for idx, chunk in enumerate(chunks):
+        if not chunk:
+            continue
+        try:
+            with plain_messages():
+                if use_reply and idx == 0:
+                    await message.reply(chunk, mention_author=False, allowed_mentions=_NO_MENTIONS)
+                else:
+                    await message.channel.send(chunk, allowed_mentions=_NO_MENTIONS)
+            sent_any = True
+        except (discord.HTTPException, discord.Forbidden, discord.NotFound):
+            if use_reply and idx == 0:
+                try:
+                    with plain_messages():
+                        await message.channel.send(chunk, allowed_mentions=_NO_MENTIONS)
+                    sent_any = True
+                except Exception:
+                    return sent_any
+            else:
+                return sent_any
+        except Exception:
+            return sent_any
+    return sent_any
+
 
 # --- EVENTS ---
 @bot.event
@@ -56,9 +133,10 @@ async def on_ready():
             print(f"❌ Slash command sync failed: {e!r}")
             traceback.print_exc()
     if not getattr(bot, "_music_initialized", False):
-        bot._music_initialized = True
-        await connect_lavalink()
-        bot._restore_music_task = asyncio.create_task(restore_music_state())
+        connected = await connect_lavalink()
+        if connected:
+            bot._music_initialized = True
+            bot._restore_music_task = asyncio.create_task(restore_music_state())
 
 @bot.event
 async def on_voice_state_update(member, before, after):
@@ -70,16 +148,16 @@ async def on_voice_state_update(member, before, after):
     if bot_id is not None and member.id == bot_id:
         if before_ch is not None and after_ch is None:
             guild_id = before_ch.guild.id
-            current_vc = getattr(before_ch.guild, "voice_client", None)
-            if current_vc is None or not getattr(current_vc, "connected", False):
-                cancel_idle_disconnect(guild_id)
-                cancel_empty_vc_timer(guild_id)
-                stop_live(guild_id)
-                await disable_now_playing(guild_id)
+            cancel_idle_disconnect(guild_id)
+            cancel_empty_vc_timer(guild_id)
+            stop_live(guild_id)
+            await disable_now_playing(guild_id)
         elif after_ch is not None and before_ch != after_ch:
             player = getattr(after_ch.guild, "voice_client", None)
             if player is not None:
-                if has_human_listeners(player):
+                members = getattr(after_ch, "members", None)
+                humans = any(not getattr(m, "bot", False) for m in members) if members is not None else has_human_listeners(player)
+                if humans:
                     cancel_empty_vc_timer(after_ch.guild.id)
                 elif is_autoplay_active(player, after_ch.guild.id):
                     schedule_empty_vc_autoplay_stop(player, reset=True)
@@ -125,18 +203,39 @@ async def on_message(message):
         return  # DMs are intentionally not supported
 
     if message.author.id in blocked_users:
-        if await should_respond(message):
-            try:
-                with plain_messages():
-                    await message.channel.send(
-                        f"{message.author.mention} {BLOCKED_MESSAGE}",
-                        allowed_mentions=discord.AllowedMentions.none(),
-                    )
-            except Exception:
-                pass
+        should_reply, _ = await resolve_should_respond(message)
+        if should_reply:
+            now = _time.monotonic()
+            if len(_blocked_notice_at) > 512:
+                cutoff = now - _BLOCKED_NOTICE_COOLDOWN
+                for uid, ts in list(_blocked_notice_at.items()):
+                    if ts < cutoff:
+                        _blocked_notice_at.pop(uid, None)
+            if now - _blocked_notice_at.get(message.author.id, 0.0) >= _BLOCKED_NOTICE_COOLDOWN:
+                _blocked_notice_at[message.author.id] = now
+                try:
+                    with plain_messages():
+                        await message.channel.send(
+                            f"{message.author.mention} {BLOCKED_MESSAGE}",
+                            allowed_mentions=_NO_MENTIONS,
+                        )
+                except Exception:
+                    pass
         return
 
-    await bot.process_commands(message)
+    ctx = await bot.get_context(message)
+    if ctx.valid:
+        await bot.invoke(ctx)
+        return
+
+    if message.guild:
+        sr = songrequest_channels.get(message.guild.id)
+        if sr and message.channel.id == sr.get("channel_id") and not is_command_message(message):
+            try:
+                await handle_song_request(message)
+            except Exception as e:
+                print(f"[Music] song request failed: {e!r}")
+            return
 
     if message.guild and message.guild.id in active_games and not is_command_message(message):
         try:
@@ -150,40 +249,33 @@ async def on_message(message):
         except Exception as e:
             print(f"Situational reaction failed: {e!r}")
 
-    if message.guild:
-        sr = songrequest_channels.get(message.guild.id)
-        if sr and message.channel.id == sr.get("channel_id") and not is_command_message(message):
-            try:
-                await handle_song_request(message)
-            except Exception as e:
-                print(f"[Music] song request failed: {e!r}")
-            return
-
     guild_channel = allowed_channels.get(message.guild.id) if message.guild else None
     if guild_channel is not None and message.channel.id != guild_channel:
         return
 
-    # Track channel history for context, regardless of whether we reply
-    if message.content:
+    # Track channel history for non-command context (never logs secrets like ,unlockai <code>)
+    if message.content and not is_command_message(message):
         channel_history[message.channel.id].append(
             (message.author.display_name, message.content[:CHANNEL_HISTORY_MSG_CHAR_CAP])
         )
 
-    if not await should_respond(message):
+    should_reply, reply_context = await resolve_should_respond(message)
+    if not should_reply:
         return
 
     if not ai_allowed(message):
         if message.guild and locked_notice_due(message.guild.id):
-            with plain_messages():
-                await message.reply(locked_text(get_guild_prefix(message)), mention_author=False)
+            await _safe_plain_reply(message, locked_text(get_guild_prefix(message)))
         return
 
     if is_rate_limited(message.author.id):
-        with plain_messages():
-            await message.reply(f"{EMOJI['loading']} Slow down a bit, give me a few seconds.", mention_author=False)
+        await _safe_plain_reply(message, f"{EMOJI['loading']} Slow down a bit, give me a few seconds.")
         return
 
+    raw_prompt = clean_prompt(message, cap=None)
     prompt = clean_prompt(message)
+    has_caption = raw_prompt != "Hello" or bool((getattr(message, "content", "") or "").strip())
+    history_snapshot = list(channel_history.get(message.channel.id) or ())
 
     # IMAGE ANALYSIS (only for actual image attachments)
     image_attachment = None
@@ -194,7 +286,7 @@ async def on_message(message):
             image_attachment = attachment
             break
     if image_attachment is not None:
-        if prompt.strip() != "Hello":
+        if has_caption:
             vision_text = (
                 f"[The user attached an image] {prompt} - use the image to answer them directly, "
                 "following your normal personality and rules."
@@ -206,7 +298,14 @@ async def on_message(message):
                 "Add a short natural reaction if it's funny or interesting."
             )
         try:
-            vision_messages = await asyncio.to_thread(build_messages, message, vision_text)
+            vision_messages = await asyncio.to_thread(
+                build_messages,
+                message,
+                vision_text,
+                raw_prompt=raw_prompt,
+                history_snapshot=history_snapshot,
+                reply_context=reply_context,
+            )
             image_url = await image_data_url(image_attachment)
             vision_messages[-1] = {
                 "role": "user",
@@ -216,27 +315,17 @@ async def on_message(message):
                 ],
             }
             async with message.channel.typing():
-                result = await describe_image(vision_messages)
+                result = await describe_image(vision_messages, message=message)
             reply_text = (strip_custom_emojis(filter_cursed_words(result)) or "I couldn't describe that image.")[:2000]
-            with plain_messages():
-                await message.reply(reply_text, mention_author=False)
-            remember_bot_reply(message.channel.id, reply_text)
         except Exception as e:
             print(f"Vision Error: {e!r}")
-            # Always try to inform the user, even if reply fails silently.
-            user_msg = vision_error_reply(e)
-            try:
-                with plain_messages():
-                    await message.reply(user_msg, mention_author=False)
-            except Exception:
-                pass
+            await _safe_plain_reply(message, vision_error_reply(e))
+            return
+        if await _safe_plain_reply(message, reply_text):
+            remember_bot_reply(message.channel.id, reply_text)
         return
-    if message.attachments and not message.content.strip():
-        try:
-            with plain_messages():
-                await message.reply(f"{EMOJI['cross']} I can only analyze image attachments.", mention_author=False)
-        except Exception:
-            pass
+    if message.attachments and not (getattr(message, "content", "") or "").strip():
+        await _safe_plain_reply(message, f"{EMOJI['cross']} I can only analyze image attachments.")
         return
 
     # "remember that I'm Akhil" / "call me Akhil" / "remember I like anime" are handled
@@ -251,9 +340,8 @@ async def on_message(message):
         else:
             await asyncio.to_thread(remember_fact, user_id, username, value)
             text = f"Noted - I'll remember that: *{value}*"
-        with plain_messages():
-            await message.reply(text, mention_author=False)
-        remember_bot_reply(message.channel.id, text)
+        if await _safe_plain_reply(message, text):
+            remember_bot_reply(message.channel.id, text)
 
     await asyncio.to_thread(bump_interaction, user_id, username, detect_language_style(prompt))
     if remember_action:
@@ -261,7 +349,14 @@ async def on_message(message):
         return
     # Build the prompt BEFORE saving this message so memory doesn't include the
     # current message as its own "previous memory".
-    messages = await asyncio.to_thread(build_messages, message, prompt)
+    messages = await asyncio.to_thread(
+        build_messages,
+        message,
+        prompt,
+        raw_prompt=raw_prompt,
+        history_snapshot=history_snapshot,
+        reply_context=reply_context,
+    )
     await asyncio.to_thread(save_memory, user_id, username, prompt)
 
     try:
@@ -287,20 +382,19 @@ async def on_message(message):
                 extra_model_options=SMART_MODEL_OPTIONS if heavy else None,
             )
             reply = strip_custom_emojis(filter_cursed_words(reply)) or "I couldn't think of a response."
-        with plain_messages():
-            await message.reply(reply[:2000], mention_author=False)
-        remember_bot_reply(message.channel.id, reply)
-
     except Exception as e:
         print(f"Chat error: {e!r}")
         error_text = str(e).lower()
-        with plain_messages():
-            if "429" in error_text or "rate limit" in error_text or "rate_limit" in error_text:
-                await message.channel.send(f"{EMOJI['loading']} API rate limit reached. Try again later.")
-            elif "timeout" in error_text or "timed out" in error_text:
-                await message.channel.send(f"{EMOJI['loading']} The AI took too long to reply. Please try again.")
-            else:
-                await message.channel.send(f"{EMOJI['cross']} Something went wrong while replying. Please try again.")
+        if any(marker in error_text for marker in ("429", "rate limit", "rate_limit", "quota", "resource_exhausted")):
+            await _safe_plain_reply(message, f"{EMOJI['loading']} API rate limit reached. Try again later.", use_reply=False)
+        elif "timeout" in error_text or "timed out" in error_text:
+            await _safe_plain_reply(message, f"{EMOJI['loading']} The AI took too long to reply. Please try again.", use_reply=False)
+        else:
+            await _safe_plain_reply(message, f"{EMOJI['cross']} Something went wrong while replying. Please try again.", use_reply=False)
+        return
+
+    if await _safe_plain_reply(message, reply):
+        remember_bot_reply(message.channel.id, reply)
 
 # =========================
 # START BOT

@@ -1,4 +1,5 @@
 import asyncio
+import math
 import random
 import time
 import discord
@@ -28,7 +29,8 @@ from .v2 import LuffyPanel, panel_button
 @bot.command()
 async def ping(ctx):
     t0 = time.monotonic()
-    gateway_ms = round(bot.latency * 1000)
+    raw_latency = bot.latency
+    gateway_ms = round(raw_latency * 1000) if isinstance(raw_latency, (int, float)) and math.isfinite(raw_latency) else 0
     loading = discord.Embed(title=f"{EMOJI['loading']} Pinging...", description="Measuring gateway & API round-trip...", color=ACCENT_INFO)
     msg = await ctx.send(embed=loading)
     api_ms = round((time.monotonic() - t0) * 1000)
@@ -101,8 +103,13 @@ async def setprefix(ctx, prefix: str):
 
 @bot.command()
 async def clearmemory(ctx):
-    await asyncio.to_thread(clear_memory, ctx.author.id)
-    await ctx.send(f"{EMOJI['brain']} Memory cleared.")
+    if getattr(ctx, "interaction", None) is not None and not ctx.interaction.response.is_done():
+        await ctx.defer()
+    ok = await asyncio.to_thread(clear_memory, ctx.author.id)
+    if ok:
+        await ctx.send(f"{EMOJI['brain']} Memory cleared.")
+    else:
+        await ctx.send(f"{EMOJI['cross']} Memory storage isn't available right now (or couldn't clear).")
 
 
 @bot.command()
@@ -207,6 +214,8 @@ async def block(ctx, user: discord.User):
 
 @block.error
 async def block_error(ctx, error):
+    if ctx.author.id != OWNER_ID:
+        return
     if isinstance(error, (commands.BadArgument, commands.MissingRequiredArgument)):
         await ctx.send(f"{EMOJI['cross']} Usage: `,block @user` or `,block <user_id>`")
     else:
@@ -231,6 +240,8 @@ async def unblock(ctx, user: discord.User):
 
 @unblock.error
 async def unblock_error(ctx, error):
+    if ctx.author.id != OWNER_ID:
+        return
     if isinstance(error, (commands.BadArgument, commands.MissingRequiredArgument)):
         await ctx.send(f"{EMOJI['cross']} Usage: `,unblock @user` or `,unblock <user_id>`")
     else:
@@ -259,17 +270,26 @@ async def remember(ctx, *, text):
         return
     action = parse_remember_command(text) or {"type": "fact", "value": text}
     if action["type"] == "nickname":
-        await asyncio.to_thread(set_nickname, ctx.author.id, ctx.author.name, action["value"])
-        await ctx.send(f"Got it, I'll call you **{action['value']}** from now on {EMOJI['thumbsup']}")
+        nick = action["value"][:50]
+        await asyncio.to_thread(set_nickname, ctx.author.id, ctx.author.name, nick)
+        await ctx.send(f"Got it, I'll call you **{nick}** from now on {EMOJI['thumbsup']}")
     else:
-        await asyncio.to_thread(remember_fact, ctx.author.id, ctx.author.name, action["value"])
-        await ctx.send(f"Saved! I'll remember: *{action['value']}*")
+        fact = action["value"][:200]
+        await asyncio.to_thread(remember_fact, ctx.author.id, ctx.author.name, fact)
+        await ctx.send(f"Saved! I'll remember: *{fact}*")
     await asyncio.to_thread(save_memory, ctx.author.id, ctx.author.name, text)
 
 
 def _build_image_embed(prompt, seed, author_name):
-    encoded_prompt = quote(prompt[:900], safe="")
-    image_url = f"https://image.pollinations.ai/prompt/{encoded_prompt}?model=flux&width=1024&height=1024&nologo=true&seed={seed}"
+    prefix = "https://image.pollinations.ai/prompt/"
+    suffix = f"?model=flux&width=1024&height=1024&nologo=true&seed={seed}"
+    max_encoded = 2048 - len(prefix) - len(suffix)
+    raw = prompt[:900]
+    encoded_prompt = quote(raw, safe="")
+    while len(encoded_prompt) > max_encoded and raw:
+        raw = raw[:-1]
+        encoded_prompt = quote(raw, safe="")
+    image_url = f"{prefix}{encoded_prompt}{suffix}"
     embed = discord.Embed(title=f"{EMOJI['sparkles']} AI Studio Render", description=f"> {prompt[:1200]}", color=ACCENT_BRAND)
     embed.set_author(name=f"FLUX  •  SEED {seed}")
     embed.set_image(url=image_url)
@@ -356,7 +376,6 @@ async def stats(ctx):
 async def leaveall(ctx, confirm: str = None):
     """Owner-only: leave every server the bot is in (except this one). Requires confirmation."""
     if ctx.author.id != OWNER_ID:
-        await ctx.send(f"{EMOJI['cross']} Owner-only command. (Your ID: `{ctx.author.id}`, expected: `{OWNER_ID}`)")
         return
 
     print(f"leaveall triggered by {ctx.author.id} in guild {ctx.guild.id if ctx.guild else 'none'}")

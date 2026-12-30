@@ -30,10 +30,9 @@ SAFETY_MAX_RETRIES = 2               # two quick retries before giving up
 SAFETY_BACKOFF_SECONDS = [2.0, 5.0]  # backoff per attempt
 SAFETY_RESET_SECONDS = 300           # considered "stale" after 5 min; retry again
 
-# Per‑guild tracking of the last successful vision reply.
-# If the last success was < SAFETY_RESET_SECONDS ago we still retry,
-# otherwise we start a fresh window.
+# Per-guild tracking of the last successful and failed vision replies.
 _last_success_time: dict = {}  # guild_id -> timestamp
+_last_failure_time: dict = {}  # guild_id -> timestamp
 
 
 def _guild_key(message) -> str:
@@ -50,18 +49,19 @@ def _last_success_timestamp(guild_key: str) -> float | None:
 def _record_success(guild_key: str) -> None:
     """Remember that a vision request succeeded recently."""
     _last_success_time[guild_key] = time.monotonic()
+    _last_failure_time.pop(guild_key, None)
 
 
 def _record_failure(guild_key: str) -> None:
-    """Remember that a vision request failed recently (resets the window)."""
-    _last_success_time[guild_key] = time.monotonic()
+    """Remember that a vision request failed recently."""
+    _last_failure_time[guild_key] = time.monotonic()
 
 
 def _is_within_reset_window(guild_key: str) -> bool:
-    """True if the last success (or failure) was within the reset window."""
+    """True if the last success was within the reset window."""
     last = _last_success_timestamp(guild_key)
     if last is None:
-        return False  # never succeeded — still try
+        return False
     return time.monotonic() - last < SAFETY_RESET_SECONDS
 
 
@@ -97,12 +97,18 @@ _SAFETY_ERROR_MARKERS = (
 async def image_data_url(attachment):
     """Inline a Discord image as a data URI so NVIDIA doesn't fetch the CDN link."""
     try:
+        size = getattr(attachment, "size", None)
+        if size and size > MAX_INLINE_IMAGE_BYTES:
+            return attachment.url
         timeout = aiohttp.ClientTimeout(total=IMAGE_FETCH_TIMEOUT_SECONDS)
         async with aiohttp.ClientSession(timeout=timeout) as session:
             async with session.get(attachment.url) as response:
                 if response.status != 200:
                     return attachment.url
-                data = await response.read()
+                cl = getattr(response, "content_length", None)
+                if cl and cl > MAX_INLINE_IMAGE_BYTES:
+                    return attachment.url
+                data = await response.content.read(MAX_INLINE_IMAGE_BYTES + 1)
         if not data or len(data) > MAX_INLINE_IMAGE_BYTES:
             return attachment.url
         mime = (getattr(attachment, "content_type", None) or "image/jpeg").split(
@@ -182,8 +188,10 @@ async def describe_image(messages, message=None):
     """
     guild_key = _guild_key(message) if message else "global"
     fallback_tried = False
+    has_fallback = vision_fallback_configured()
+    max_attempts = 1 if has_fallback else SAFETY_MAX_RETRIES + 1
 
-    for attempt in range(1, SAFETY_MAX_RETRIES + 2):
+    for attempt in range(1, max_attempts + 1):
         try:
             text, _ = await chat_async(
                 messages,
@@ -198,19 +206,19 @@ async def describe_image(messages, message=None):
         except Exception as exc:
             _record_failure(guild_key)
             transient = is_transient_vision_error(exc)
-            if transient and not fallback_tried:
+            if has_fallback and not fallback_tried:
                 fallback_tried = True
-                if vision_fallback_configured():
-                    fallback_text = await _try_vision_fallback(messages)
-                    if fallback_text:
-                        _record_success(guild_key)
-                        return fallback_text
-                else:
-                    print(
-                        "NVIDIA vision safety screening is unavailable; configure "
-                        "GEMINI_API_KEY (or VISION_FALLBACK_*) to use another vision provider."
-                    )
-            if attempt < SAFETY_MAX_RETRIES + 1 and transient:
+                fallback_text = await _try_vision_fallback(messages)
+                if fallback_text:
+                    _record_success(guild_key)
+                    return fallback_text
+            elif transient and not fallback_tried:
+                fallback_tried = True
+                print(
+                    "NVIDIA vision safety screening is unavailable; configure "
+                    "GEMINI_API_KEY (or VISION_FALLBACK_*) to use another vision provider."
+                )
+            if attempt < max_attempts and transient:
                 idx = min(attempt - 1, len(SAFETY_BACKOFF_SECONDS) - 1)
                 delay = SAFETY_BACKOFF_SECONDS[idx]
                 print(

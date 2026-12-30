@@ -7,7 +7,7 @@ from .core import bot
 from .embeds import style_embed
 from .modcases import (
     CasesPager, add_case, build_case_result_embed, has_mod_permission, member_cases,
-    post_mod_log_to_guild,
+    post_mod_log_to_guild, resolve_member,
 )
 from .v2 import LuffyPanel, panel_button
 
@@ -43,7 +43,7 @@ class ModerationReasonModal(discord.ui.Modal):
         if guild is None:
             await fail(f"{EMOJI['cross']} This can only be used in a server.")
             return
-        target = guild.get_member(self.panel.target_id)
+        target = await resolve_member(guild, self.panel.target_id)
         if target is None:
             await fail(f"{EMOJI['cross']} That member is no longer in this server.")
             return
@@ -55,10 +55,17 @@ class ModerationReasonModal(discord.ui.Modal):
             if target.id == interaction.user.id:
                 await fail(f"{EMOJI['cross']} You can't warn yourself.")
                 return
+            if target.id == guild.owner_id:
+                await fail(f"{EMOJI['cross']} You can't warn the server owner.")
+                return
             if getattr(bot.user, "id", None) == target.id:
                 await fail(f"{EMOJI['cross']} Nice try.")
                 return
-            case = add_case(guild.id, "warn", interaction.user.id, target.id, reason)
+            try:
+                case = add_case(guild.id, "warn", interaction.user.id, target.id, reason)
+            except Exception as exc:
+                await fail(f"{EMOJI['cross']} Couldn't save warning case: {exc}")
+                return
             result = build_case_result_embed(case, "Warn", interaction.user, target)
             await post_mod_log_to_guild(guild, interaction.user, case, "Warn")
             try:
@@ -74,7 +81,11 @@ class ModerationReasonModal(discord.ui.Modal):
             if not has_mod_permission(interaction.user, ["manage_messages"]):
                 await fail(f"{EMOJI['cross']} You need Manage Messages to add notes.")
                 return
-            case = add_case(guild.id, "note", interaction.user.id, target.id, reason)
+            try:
+                case = add_case(guild.id, "note", interaction.user.id, target.id, reason)
+            except Exception as exc:
+                await fail(f"{EMOJI['cross']} Couldn't save note case: {exc}")
+                return
             result = build_case_result_embed(case, "Note", interaction.user, target)
             await post_mod_log_to_guild(guild, interaction.user, case, "Note")
             try:
@@ -94,7 +105,7 @@ class ModerationReasonModal(discord.ui.Modal):
             await fail(f"{EMOJI['cross']} I don't have the Timeout Members permission.")
             return
         bot_id = getattr(getattr(bot, "user", None), "id", None)
-        if target.id == interaction.user.id or (bot_id is not None and target.id == bot_id):
+        if target.id == interaction.user.id or target.id == guild.owner_id or (bot_id is not None and target.id == bot_id):
             await fail(f"{EMOJI['cross']} You can't timeout that member.")
             return
         author_top = getattr(interaction.user, "top_role", None)
@@ -115,7 +126,7 @@ class ModerationReasonModal(discord.ui.Modal):
         try:
             await target.timeout(
                 discord.utils.utcnow() + timedelta(minutes=10),
-                reason=f"By {interaction.user} ({interaction.user.id}): {reason}",
+                reason=f"By {interaction.user} ({interaction.user.id}): {reason}"[:512],
             )
         except discord.Forbidden:
             await fail(f"{EMOJI['cross']} I don't have permission to timeout that member.")
@@ -124,7 +135,11 @@ class ModerationReasonModal(discord.ui.Modal):
             await fail(f"{EMOJI['cross']} Timeout failed: {exc}")
             return
 
-        case = add_case(guild.id, "timeout", interaction.user.id, target.id, reason, duration)
+        try:
+            case = add_case(guild.id, "timeout", interaction.user.id, target.id, reason, duration)
+        except Exception as exc:
+            await fail(f"{EMOJI['warn_anim']} Member timed out, but failed to save case: {exc}")
+            return
         result = build_case_result_embed(case, "Timeout", interaction.user, target)
         await post_mod_log_to_guild(guild, interaction.user, case, "Timeout")
         try:
@@ -142,8 +157,8 @@ class ModerationPanelView(LuffyPanel):
         self.target_id = target_id
         self.message = None
 
-    def target(self, guild):
-        return guild.get_member(self.target_id) if guild else None
+    async def target(self, guild):
+        return await resolve_member(guild, self.target_id) if guild else None
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if not has_mod_permission(
@@ -180,7 +195,10 @@ class ModerationPanelView(LuffyPanel):
 
     @panel_button(label="Cases", emoji=EMOJI["openfolder"], style=discord.ButtonStyle.secondary, row=0)
     async def cases_button(self, interaction: discord.Interaction, button: discord.ui.Button):
-        target = self.target(interaction.guild)
+        if not has_mod_permission(interaction.user, ["manage_messages", "moderate_members"]):
+            await interaction.response.send_message(f"{EMOJI['cross']} You need Manage Messages or Timeout Members to view cases.", ephemeral=True)
+            return
+        target = await self.target(interaction.guild)
         if target is None:
             await interaction.response.send_message(f"{EMOJI['cross']} That member is no longer in this server.", ephemeral=True)
             return
@@ -193,7 +211,7 @@ class ModerationPanelView(LuffyPanel):
 
     @panel_button(label="Refresh", emoji=EMOJI["refresh_anim"], style=discord.ButtonStyle.secondary, row=1)
     async def refresh_button(self, interaction: discord.Interaction, button: discord.ui.Button):
-        target = self.target(interaction.guild)
+        target = await self.target(interaction.guild)
         if target is None:
             await interaction.response.send_message(f"{EMOJI['cross']} That member is no longer in this server.", ephemeral=True)
             return

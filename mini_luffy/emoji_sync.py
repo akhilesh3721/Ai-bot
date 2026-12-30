@@ -174,7 +174,7 @@ def _discord_req(method: str, path: str, token: str, payload=None):
             body = exc.read().decode("utf-8", errors="replace")
             if exc.code == 429:
                 try:
-                    wait = float(json.loads(body).get("retry_after", 2.0)) + 0.35
+                    wait = min(15.0, max(0.5, float(json.loads(body).get("retry_after", 2.0)) + 0.35))
                 except Exception:
                     wait = 2.5
                 print(f"[Emojis] Rate limited, waiting {wait:.1f}s...", flush=True)
@@ -214,9 +214,6 @@ def sync_application_emojis(
     Returns the dict of mapped ``{config_key: "<:name:id>"}`` entries applied.
     Never raises on network/API failure when called at startup (unless dry_run fails).
     """
-    from . import config
-
-    target = emoji_dict if emoji_dict is not None else config.EMOJI
     if not dry_run and not _truthy(os.getenv("AUTO_UPLOAD_EMOJIS"), default=True):
         print("[Emojis] Auto-upload disabled (AUTO_UPLOAD_EMOJIS=0).", flush=True)
         return {}
@@ -233,6 +230,9 @@ def sync_application_emojis(
             print(f"  :{f.stem}:  ({f.stat().st_size / 1024:.1f} KiB)")
         return {}
 
+    from . import config
+
+    target = emoji_dict if emoji_dict is not None else config.EMOJI
     bot_token = (token or config.DISCORD_TOKEN or "").strip()
     if not bot_token:
         print("[Emojis] Skipping auto-sync: DISCORD_TOKEN missing.", flush=True)
@@ -250,7 +250,7 @@ def sync_application_emojis(
         existing_resp = _discord_req("GET", f"/applications/{app_id}/emojis", bot_token)
         existing = {
             item["name"]: item
-            for item in existing_resp.get("items", [])
+            for item in (existing_resp.get("items") or [])
             if isinstance(item, dict) and item.get("name") and item.get("id")
         }
     except Exception as exc:
@@ -264,6 +264,7 @@ def sync_application_emojis(
     new_hashes = dict(cached_hashes)
     uploaded = 0
     replaced = 0
+    reused = 0
     failed = 0
 
     for path in files:
@@ -282,24 +283,30 @@ def sync_application_emojis(
 
         if cur is not None and not needs_replace:
             new_hashes[stem] = digest
+            reused += 1
             if verbose:
-                print(f"  [ok]       :{stem}: -> {_format_markup(cur)}", flush=True)
+                print(f"  [ok]       :{stem}: id={cur.get('id')} animated={bool(cur.get('animated'))}", flush=True)
             continue
 
         try:
             if needs_replace:
-                _discord_req("DELETE", f"/applications/{app_id}/emojis/{cur['id']}", bot_token)
+                try:
+                    _discord_req("DELETE", f"/applications/{app_id}/emojis/{cur['id']}", bot_token)
+                except RuntimeError as del_exc:
+                    if "(404)" not in str(del_exc):
+                        raise
                 by_name.pop(stem, None)
+                new_hashes.pop(stem, None)
                 time.sleep(0.25)
             obj = _upload_file(app_id, bot_token, path)
             by_name[stem] = obj
             new_hashes[stem] = digest
             if needs_replace:
                 replaced += 1
-                print(f"  [replaced] :{stem}: -> {_format_markup(obj)}", flush=True)
+                print(f"  [replaced] :{stem}: id={obj.get('id')} animated={bool(obj.get('animated'))}", flush=True)
             else:
                 uploaded += 1
-                print(f"  [uploaded] :{stem}: -> {_format_markup(obj)}", flush=True)
+                print(f"  [uploaded] :{stem}: id={obj.get('id')} animated={bool(obj.get('animated'))}", flush=True)
             time.sleep(0.3)
         except Exception as exc:
             failed += 1
@@ -320,7 +327,6 @@ def sync_application_emojis(
             target[cfg_key] = markup
             applied[cfg_key] = markup
 
-    reused = max(0, len(applied) - uploaded - replaced)
     print(
         f"[Emojis] Synced {len(applied)}/{len(CONFIG_KEY_MAP)} emoji(s) "
         f"(uploaded={uploaded}, replaced={replaced}, reused={reused}, failed={failed}).",

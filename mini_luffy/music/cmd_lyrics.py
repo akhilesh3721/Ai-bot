@@ -98,10 +98,17 @@ def _pack(data):
 
 async def fetch_lyrics(candidates: list[tuple[str, str]], duration_s: int | None):
     """First hit across all (artist, title) guesses. Returns {'plain', 'synced'} or None. Never raises."""
+    deadline = asyncio.get_running_loop().time() + 16.0
+
+    def _time_left():
+        return deadline - asyncio.get_running_loop().time()
+
     try:
-        timeout = aiohttp.ClientTimeout(total=8)
+        timeout = aiohttp.ClientTimeout(total=6)
         async with aiohttp.ClientSession(timeout=timeout) as session:
             for artist, title in candidates:
+                if _time_left() <= 0:
+                    return None
                 if not artist or not title:
                     continue
                 params = {"artist_name": artist, "track_name": title}
@@ -111,6 +118,8 @@ async def fetch_lyrics(candidates: list[tuple[str, str]], duration_s: int | None
                 if found:
                     return found
             for artist, title in candidates:
+                if _time_left() <= 0:
+                    return None
                 query = f"{artist} {title}".strip()
                 if not query:
                     continue
@@ -123,6 +132,8 @@ async def fetch_lyrics(candidates: list[tuple[str, str]], duration_s: int | None
                         if found:
                             return found
             for artist, title in candidates:
+                if _time_left() <= 0:
+                    return None
                 if artist and title:
                     url = f"{LYRICS_OVH}/{quote(artist, safe='')}/{quote(title, safe='')}"
                     data = await _get_json(session, url)
@@ -336,7 +347,7 @@ class FullLyricsView(LuffyPanel):
     """Controls under the lyric card: Full Lyrics pager and optional Romanized/Original toggle."""
 
     def __init__(self, title, found, embed, player=None, track=None, live=False, shown_artist=None, duration_ms=None):
-        super().__init__(timeout=3600)
+        super().__init__(timeout=900)
         self.title, self.found, self.embed = title, found, embed
         self.player, self.track, self.live = player, track, live
         self.shown_artist, self.duration_ms = shown_artist, duration_ms
@@ -376,7 +387,10 @@ class FullLyricsView(LuffyPanel):
         except Exception as e:
             print(f"[Music] Failed to send lyrics pager: {e!r}")
             try:
-                await interaction.followup.send(f"{EMOJI['cross']} Couldn't open the full lyrics right now.", ephemeral=True)
+                if interaction.response.is_done():
+                    await interaction.followup.send(f"{EMOJI['cross']} Couldn't open the full lyrics right now.", ephemeral=True)
+                else:
+                    await interaction.response.send_message(f"{EMOJI['cross']} Couldn't open the full lyrics right now.", ephemeral=True)
             except Exception:
                 pass
             return
@@ -387,13 +401,20 @@ class FullLyricsView(LuffyPanel):
 
     @panel_button(label="Show original", emoji=EMOJI["globe"], style=discord.ButtonStyle.secondary)
     async def toggle(self, interaction: discord.Interaction, button: discord.ui.Button):
+        from .player import _same_track
         if not self.found.get("roman"):
             await interaction.response.send_message("This song has no romanized version.", ephemeral=True)
             return
         self.found["mode"] = "orig" if self.found.get("mode") == "roman" else "roman"
         self._relabel()
-        playing = self.player is not None and self.track is not None and getattr(self.player, "current", None) is self.track
-        pos = getattr(self.player, "position", 0) if playing else 0
+        guild = getattr(interaction, "guild", None)
+        live_player = getattr(guild, "voice_client", None) if guild is not None else self.player
+        playing = (
+            live_player is not None
+            and self.track is not None
+            and _same_track(getattr(live_player, "current", None), self.track)
+        )
+        pos = int(getattr(live_player, "position", 0) or 0) if playing else 0
         self.embed.description = _compose_lyrics_body(
             active(self.found), self.shown_artist, self.duration_ms, pos, self.live and not self.ended
         )
@@ -434,7 +455,7 @@ def start_live(guild_id, player, track, message, embed, lyrics_data, view):
     from .player import _same_track
 
     async def _run():
-        last, failures = None, 0
+        last, failures, msg_deleted = None, 0, False
         try:
             while True:
                 await asyncio.sleep(LIVE_INTERVAL)
@@ -442,7 +463,7 @@ def start_live(guild_id, player, track, message, embed, lyrics_data, view):
                     break
                 if getattr(player, "paused", False):
                     continue
-                pos = getattr(player, "position", 0)
+                pos = int(getattr(player, "position", 0) or 0)
                 body = _compose_lyrics_body(
                     active(lyrics_data), view.shown_artist, view.duration_ms, pos, True
                 )
@@ -453,6 +474,7 @@ def start_live(guild_id, player, track, message, embed, lyrics_data, view):
                     await message.edit(embed=embed, view=view)
                     last, failures = body, 0
                 except discord.NotFound:
+                    msg_deleted = True
                     return
                 except Exception as e:
                     failures += 1
@@ -465,10 +487,11 @@ def start_live(guild_id, player, track, message, embed, lyrics_data, view):
             embed.color = ACCENT_MUTED
             embed.set_author(name=f"{EMOJI['disabled']} Lyrics Ended  •  {view.title[:65]}")
             view._apply_footer()
-            try:
-                await message.edit(embed=embed, view=view)
-            except Exception:
-                pass
+            if not msg_deleted:
+                try:
+                    await message.edit(embed=embed, view=view)
+                except Exception:
+                    pass
 
     task = asyncio.create_task(_run())
     live_tasks[guild_id] = task
@@ -510,11 +533,14 @@ async def _send_lyrics(target, query: str = None, *, ephemeral: bool = False, qu
         live_track = None
     elif track:
         candidates = lookup_candidates(track)
-        duration_s = track.length // 1000 if track.length else None
-        position_ms, art = player.position, getattr(track, "artwork", None)
+        is_stream = bool(getattr(track, "is_stream", False))
+        raw_len = int(getattr(track, "length", 0) or 0)
+        duration_s = None if (is_stream or raw_len <= 0) else raw_len // 1000
+        position_ms = int(getattr(player, "position", 0) or 0)
+        art = getattr(track, "artwork", None)
         heading = clean_title(track.title) or track.title or "Unknown track"
         shown_artist = clean_artist(getattr(track, "author", None))
-        shown_duration = track.length
+        shown_duration = None if (is_stream or raw_len <= 0) else raw_len
         live_track = track
     else:
         if not quiet_missing:
@@ -539,7 +565,7 @@ async def _send_lyrics(target, query: str = None, *, ephemeral: bool = False, qu
             if not quiet_missing:
                 await send_msg(f"{EMOJI['arrowright']} The song changed while I was looking that up — try again.")
             return
-        position_ms = player.position
+        position_ms = int(getattr(player, "position", 0) or 0)
 
     is_live = live_track is not None and bool(found["synced"]) and not ephemeral
     accent = discord.Color.from_rgb(*get_track_accent_rgb(live_track)) if live_track else ACCENT_LYRICS
@@ -574,13 +600,15 @@ async def send_auto_lyrics(player: LuffyPlayer, track):
     from .player import _same_track
     from .settings import auto_lyrics_enabled
     home = getattr(player, "home", None)
-    if home is None or track is None or getattr(track, "is_stream", False):
+    if home is None or track is None or getattr(track, "is_stream", False) or getattr(player, "guild", None) is None:
         return
     if not _same_track(getattr(player, "current", None), track):
         return
     try:
         # Small pause so Now Playing posts cleanly right above the live lyrics card.
         await asyncio.sleep(1.0)
+        if getattr(player, "guild", None) is None:
+            return
         if not auto_lyrics_enabled.get(player.guild.id):
             return
         if not _same_track(getattr(player, "current", None), track):
@@ -600,5 +628,7 @@ async def send_lyrics_for_interaction(interaction: discord.Interaction):
 @bot.command(aliases=["ly", "lyric"])
 @commands.guild_only()
 async def lyrics(ctx, *, query: str = None):
+    from .cmd_play import _defer_if_slash
+    await _defer_if_slash(ctx)
     async with ctx.typing():
         await _send_lyrics(ctx, query=query, ephemeral=False)

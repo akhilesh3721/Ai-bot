@@ -25,13 +25,17 @@ def _load_env_token() -> str:
         return tok
     env_file = ROOT / ".env"
     if env_file.exists():
-        for raw in env_file.read_text(encoding="utf-8").splitlines():
+        for raw in env_file.read_text(encoding="utf-8-sig").splitlines():
             line = raw.strip()
             if not line or line.startswith("#") or "=" not in line:
                 continue
             k, v = line.split("=", 1)
-            if k.strip() == "DISCORD_TOKEN":
-                return v.strip().strip('"').strip("'")
+            k = k.strip().removeprefix("export ").strip()
+            if k == "DISCORD_TOKEN":
+                v = v.strip()
+                if len(v) >= 2 and v[0] in "\"'" and v[-1] == v[0]:
+                    return v[1:-1]
+                return v.split(" #")[0].strip()
     return ""
 
 
@@ -61,6 +65,7 @@ def main():
         print(f'    "{k}": "{v}",')
     print("}")
     if args.write_json and mapped:
+        args.write_json.parent.mkdir(parents=True, exist_ok=True)
         args.write_json.write_text(json.dumps(mapped, indent=2) + "\n", encoding="utf-8")
         print(f"\nSaved JSON map -> {args.write_json}")
 

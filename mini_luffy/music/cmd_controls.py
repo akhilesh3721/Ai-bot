@@ -137,6 +137,8 @@ async def leave(ctx):
     persistent_247[ctx.guild.id] = False
     save_music_settings()
     cancel_now_playing_updates(ctx.guild.id)
+    from .cmd_lyrics import stop_live
+    stop_live(ctx.guild.id)
     await disable_now_playing(ctx.guild.id, ended_label="DISCONNECTED", player=player)
     await ctx.send(f"{EMOJI['openeddooraperture']} Left the voice channel.")
 
@@ -144,6 +146,10 @@ async def leave(ctx):
 @bot.command(aliases=["np"])
 @commands.guild_only()
 async def nowplaying(ctx):
+    from ..songgame import guessing_active
+    if guessing_active.get(ctx.guild.id):
+        await ctx.send(f"{EMOJI['cross']} No peeking during Guess the Song!")
+        return
     player: LuffyPlayer = ctx.voice_client
     if player is None or not player.current:
         await ctx.send(f"{EMOJI['cross']} Nothing is playing.")
@@ -267,6 +273,8 @@ async def stop(ctx):
         await ctx.send(f"{EMOJI['cross']} Couldn't stop playback: {e}")
         return
     cancel_now_playing_updates(ctx.guild.id)
+    from .cmd_lyrics import stop_live
+    stop_live(ctx.guild.id)
     cancel_empty_vc_timer(ctx.guild.id)
     player._last_idle_at = time.monotonic()
     await update_voice_status(player, render_voice_status(player, idle=True))

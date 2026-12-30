@@ -168,7 +168,8 @@ def build_tictactoe_embed(view, guild, status=None, *, outcome=None):
         description=desc,
         color=color,
     )
-    embed.set_author(name=f"ARENA  •  GAME {total_games + (0 if view.finished else 1)}  •  MOVE {moves}/9")
+    game_num = total_games if outcome in ("win", "draw", "forfeit") else total_games + 1
+    embed.set_author(name=f"ARENA  •  GAME {game_num}  •  MOVE {moves}/9")
     embed.add_field(name=x_label, value=f"{x_mention}" + (f"\n-# Wins: `{x_wins}`" if total_games > 0 else ""), inline=True)
     embed.add_field(name=o_label, value=f"{o_mention}" + (f"\n-# Wins: `{o_wins}`" if total_games > 0 else ""), inline=True)
     embed.set_footer(text="Tap a frosted square to play • Rematch swaps X/O and keeps score")
@@ -215,6 +216,34 @@ class TicTacToeView(LuffyPanel):
         self._rematch_btn.callback = self.rematch
         self.add_item(self._rematch_btn)
 
+    def _snapshot(self):
+        return (
+            list(self.board),
+            self.turn,
+            dict(self.scores),
+            self.finished,
+            self.winner_id,
+            [(b.emoji, b.style, b.disabled) for b in self._grid_buttons],
+            self._forfeit_btn.disabled,
+            self._rematch_btn.disabled,
+            TICTACTOE_GAMES.get((self.guild_id, self.channel_id)),
+        )
+
+    def _restore(self, snap):
+        board, turn, scores, finished, winner_id, grid_states, f_dis, r_dis, reg_view = snap
+        self.board = board
+        self.turn = turn
+        self.scores = scores
+        self.finished = finished
+        self.winner_id = winner_id
+        for btn, (emoji, style, disabled) in zip(self._grid_buttons, grid_states):
+            btn.emoji, btn.style, btn.disabled = emoji, style, disabled
+        self._forfeit_btn.disabled = f_dis
+        self._rematch_btn.disabled = r_dis
+        key = (self.guild_id, self.channel_id)
+        if reg_view is self:
+            TICTACTOE_GAMES[key] = self
+
     def _finish_game(self, win_line=None, winner_symbol=None):
         E = _ttt_emojis()
         self.finished = True
@@ -256,6 +285,7 @@ class TicTacToeView(LuffyPanel):
             await interaction.response.send_message(f"{E['cross']} That square is already taken.", ephemeral=True)
             return
 
+        snap = self._snapshot()
         self.board[position] = self.turn
         btn = self._grid_buttons[position]
         btn.emoji = E["ttt_x"] if self.turn == "X" else E["ttt_o"]
@@ -282,30 +312,39 @@ class TicTacToeView(LuffyPanel):
         else:
             self.turn = "O" if self.turn == "X" else "X"
             status = None
-        await interaction.response.edit_message(
-            embed=build_tictactoe_embed(self, interaction.guild, status, outcome=outcome),
-            view=self,
-        )
+        try:
+            await interaction.response.edit_message(
+                embed=build_tictactoe_embed(self, interaction.guild, status, outcome=outcome),
+                view=self,
+            )
+        except Exception:
+            self._restore(snap)
+            raise
 
     async def forfeit(self, interaction):
         E = _ttt_emojis()
         if self.finished:
             await interaction.response.send_message(f"{E['cross']} This game has ended.", ephemeral=True)
             return
+        snap = self._snapshot()
         winner_id = self.o_player_id if interaction.user.id == self.x_player_id else self.x_player_id
         self.winner_id = winner_id
         self.scores[winner_id] = self.scores.get(winner_id, 0) + 1
         winner = interaction.guild.get_member(winner_id) if interaction.guild else None
         self._finish_game()
-        await interaction.response.edit_message(
-            embed=build_tictactoe_embed(
-                self,
-                interaction.guild,
-                f"{E['ttt_flag']} {interaction.user.mention} forfeited • {E['ttt_trophy_anim']} {winner.mention if winner else f'<@{winner_id}>'} wins!",
-                outcome="forfeit",
-            ),
-            view=self,
-        )
+        try:
+            await interaction.response.edit_message(
+                embed=build_tictactoe_embed(
+                    self,
+                    interaction.guild,
+                    f"{E['ttt_flag']} {interaction.user.mention} forfeited • {E['ttt_trophy_anim']} {winner.mention if winner else f'<@{winner_id}>'} wins!",
+                    outcome="forfeit",
+                ),
+                view=self,
+            )
+        except Exception:
+            self._restore(snap)
+            raise
 
     async def rematch(self, interaction):
         E = _ttt_emojis()
@@ -325,16 +364,34 @@ class TicTacToeView(LuffyPanel):
         )
         TICTACTOE_GAMES[key] = new_view
         self._rematch_btn.disabled = True
-        await interaction.response.edit_message(view=self)
-        new_view.message = await interaction.followup.send(
-            embed=build_tictactoe_embed(new_view, interaction.guild),
-            view=new_view,
-        )
+        try:
+            await interaction.response.edit_message(view=self)
+            new_view.message = await interaction.followup.send(
+                embed=build_tictactoe_embed(new_view, interaction.guild),
+                view=new_view,
+            )
+        except Exception:
+            if TICTACTOE_GAMES.get(key) is new_view:
+                TICTACTOE_GAMES.pop(key, None)
+            new_view.stop()
+            self._rematch_btn.disabled = False
+            try:
+                if getattr(self, "message", None):
+                    await self.message.edit(view=self)
+            except Exception:
+                pass
+            raise
         self.stop()
 
     async def on_timeout(self):
         E = _ttt_emojis()
         if self.finished:
+            self._rematch_btn.disabled = True
+            if self.message:
+                try:
+                    await self.message.edit(view=self)
+                except Exception:
+                    pass
             return
         self._finish_game()
         self._rematch_btn.disabled = True

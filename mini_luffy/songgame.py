@@ -8,8 +8,8 @@ from discord.ext import commands
 from .config import EMOJI
 from .core import bot
 from .embeds import text_embed
-from .music.cmd_play import ensure_voice
-from .music.player import LuffyPlayer, search_track
+from .music.cmd_play import _defer_if_slash, ensure_voice
+from .music.player import LuffyPlayer, safe_start_playback, search_track
 from .store import load_json, save_json
 
 
@@ -58,6 +58,8 @@ def load_guess_scores():
             continue
         cleaned_scores = {}
         for user_id, points in scores.items():
+            if isinstance(points, bool):
+                continue
             try:
                 points = int(points)
             except (TypeError, ValueError):
@@ -114,16 +116,12 @@ async def handle_song_guess(message):
         )
     except Exception:
         pass
-    player: LuffyPlayer = message.guild.voice_client
-    if player and player.playing:
-        try:
-            await player.stop()
-        except Exception:
-            pass
+    # guessthesong() wakes on event.set() and stops playback inside its finally block.
 
 @bot.command(aliases=["gts"])
 @commands.guild_only()
 async def guessthesong(ctx):
+    await _defer_if_slash(ctx)
     if ctx.guild.id in active_games:
         await ctx.send(f"{EMOJI['cross']} A round is already active in this server!")
         return
@@ -131,22 +129,26 @@ async def guessthesong(ctx):
     player = await ensure_voice(ctx)
     if player is None:
         return
-    if player.playing or not player.queue.is_empty:
+    if player.playing or player.paused or player.current or not player.queue.is_empty:
         await ctx.send(f"{EMOJI['cross']} Stop the current music/queue first with `,stop` before starting a minigame.")
         return
 
     title, artist = random.choice(GUESS_SONG_POOL)
     async with ctx.typing():
-        result = await search_track(f"{title} {artist}")
+        result = await search_track(f"{title} {artist}", preferred_node=getattr(player, "node", None))
     # Re-check after the awaited search: another user's round may have started and
-    # registered while this one was still searching.
+    # registered while this one was still searching, or the voice client may have changed.
     if ctx.guild.id in active_games:
         await ctx.send(f"{EMOJI['cross']} A round is already active in this server!")
         return
     if result is None or isinstance(result, wavelink.Playlist):
         await ctx.send(f"{EMOJI['cross']} Couldn't load a song for this round - try again.")
         return
-    if player.playing or not player.queue.is_empty:
+    player = getattr(ctx.guild, "voice_client", None) or player
+    if not getattr(player, "connected", True):
+        await ctx.send(f"{EMOJI['cross']} Disconnected from voice before the round could start — try again.")
+        return
+    if player.playing or player.paused or player.current or not player.queue.is_empty:
         await ctx.send(f"{EMOJI['cross']} The queue isn't empty anymore - stop playback first.")
         return
 
@@ -171,15 +173,22 @@ async def guessthesong(ctx):
         await ctx.send(embed=embed)
     except Exception:
         active_games.pop(ctx.guild.id, None)
-        guessing_active[ctx.guild.id] = False
+        guessing_active.pop(ctx.guild.id, None)
         raise
 
     start_ms = min(30000, max(0, (getattr(result, "length", 0) or 30000) // 3))
     try:
-        await player.play(result, start=start_ms)
+        player, _ = await safe_start_playback(
+            player,
+            result,
+            guild=ctx.guild,
+            channel=getattr(player, "channel", None),
+            home=None,
+            start_ms=start_ms,
+        )
     except BaseException as e:
         active_games.pop(ctx.guild.id, None)
-        guessing_active[ctx.guild.id] = False
+        guessing_active.pop(ctx.guild.id, None)
         if not isinstance(e, Exception):
             raise
         try:
@@ -194,8 +203,9 @@ async def guessthesong(ctx):
         pass
     finally:
         game = active_games.pop(ctx.guild.id, None)
-        guessing_active[ctx.guild.id] = False
-        if player.playing or player.current:
+        guessing_active.pop(ctx.guild.id, None)
+        player = getattr(ctx.guild, "voice_client", None) or player
+        if player and (player.playing or player.paused or player.current):
             try:
                 await player.stop()
             except Exception:

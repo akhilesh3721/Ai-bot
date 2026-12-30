@@ -4,67 +4,69 @@ from discord.ext import commands
 
 from .core import bot
 from .storage import get_guild_prefix
-from .config import EMOJI
+from .config import EMOJI, OWNER_ID
 
 
 USAGE = {
-    "timeout": ",timeout @user <10m|2h|1d> [reason]",
-    "unmute": ",unmute @user [reason]",
-    "warn": ",warn @user [reason]",
-    "warns": ",warns [@user]",
-    "cases": ",cases [@user]",
-    "modlog": ",modlog #channel (or ,modlog to clear)",
-    "kick": ",kick @user [reason]",
-    "ban": ",ban @user [reason]",
-    "purge": ",purge <amount 1-100>",
-    "note": ",note @user <text>",
-    "softban": ",softban @user [reason]",
-    "lock": ",lock [#channel]",
-    "unlock": ",unlock [#channel]",
-    "slowmode": ",slowmode <seconds 0-21600>",
-    "deletecase": ",deletecase <case_id>",
-    "case": ",case <case_id>",
-    "reason": ",reason <case_id> <new reason>",
-    "unwarn": ",unwarn <case_id> [reason]",
-    "clearwarns": ",clearwarns @user [reason]",
-    "unban": ",unban <user id or @user> [reason]",
-    "play": ",play <song name or URL>",
-    "playnext": ",playnext <song/URL>",
-    "seek": ",seek <seconds|mm:ss>",
-    "move": ",move <from position> <to position>",
-    "removesong": ",remove <position>",
-    "skipto": ",skipto <position>",
-    "setdj": ",setdj @role (or ,setdj to clear)",
-    "musicsetup": ",musicsetup #channel (or ,musicsetup to clear)",
-    "playlist": ",playlist [create|delete|rename|add|remove|play] <name> ...",
-    "playlist create": ",playlist create <name>",
-    "playlist delete": ",playlist delete <name>",
-    "playlist rename": ",playlist rename <old> <new>",
-    "playlist add": ",playlist add <name> <song/URL>",
-    "playlist remove": ",playlist remove <name> <position>",
-    "playlist play": ",playlist play <name>",
-    "ask-deep": ",ask-deep <question>",
+    "timeout": "{prefix}timeout @user <10m|2h|1d> [reason]",
+    "unmute": "{prefix}unmute @user [reason]",
+    "warn": "{prefix}warn @user [reason]",
+    "warns": "{prefix}warns [@user]",
+    "cases": "{prefix}cases [@user]",
+    "modlog": "{prefix}modlog [#channel|clear]",
+    "kick": "{prefix}kick @user [reason]",
+    "ban": "{prefix}ban @user [reason]",
+    "purge": "{prefix}purge <amount 1-100>",
+    "note": "{prefix}note @user <text>",
+    "softban": "{prefix}softban @user [reason]",
+    "lock": "{prefix}lock [#channel]",
+    "unlock": "{prefix}unlock [#channel]",
+    "slowmode": "{prefix}slowmode <seconds 0-21600>",
+    "deletecase": "{prefix}deletecase <case_id>",
+    "case": "{prefix}case <case_id>",
+    "reason": "{prefix}reason <case_id> <new reason>",
+    "unwarn": "{prefix}unwarn <case_id> [reason]",
+    "clearwarns": "{prefix}clearwarns @user [reason]",
+    "unban": "{prefix}unban <user id or @user> [reason]",
+    "play": "{prefix}play <song name or URL>",
+    "playnext": "{prefix}playnext <song/URL>",
+    "seek": "{prefix}seek <seconds|mm:ss>",
+    "playlist": "{prefix}playlist [create|delete|rename|add|remove|play] <name> ...",
+    "playlist create": "{prefix}playlist create <name>",
+    "playlist delete": "{prefix}playlist delete <name>",
+    "playlist rename": "{prefix}playlist rename <old> <new>",
+    "playlist add": "{prefix}playlist add <name> <song/URL>",
+    "playlist remove": "{prefix}playlist remove <name> <position>",
+    "playlist play": "{prefix}playlist play <name>",
+    "ask-deep": "{prefix}ask-deep <question>",
+}
+
+_OWNER_ONLY_CMDS = {
+    "aicode", "lockai", "ailist", "revokecodes", "setchannel", "removechannel",
+    "block", "unblock", "blocklist", "stats", "leaveall", "reactions", "smartreact", "sync",
 }
 
 
 def _command_usage(ctx):
     command = ctx.command
     qualified = getattr(command, "qualified_name", None) or command.name
-    if qualified in USAGE:
-        return USAGE[qualified]
-    if command.name in USAGE:
-        return USAGE[command.name]
     prefix = ","
     try:
-        if getattr(ctx, "message", None) is not None:
-            prefix = get_guild_prefix(ctx.message)
+        prefix = get_guild_prefix(ctx)
     except Exception:
         pass
+    if qualified in USAGE:
+        return USAGE[qualified].format(prefix=prefix)
+    if command.name in USAGE:
+        return USAGE[command.name].format(prefix=prefix)
     signature = getattr(command, "signature", "") or ""
     return f"{prefix}{qualified} {signature}".strip()
 
 
 async def command_usage_error(ctx, error):
+    qualified = getattr(ctx.command, "qualified_name", None) or getattr(ctx.command, "name", "")
+    if qualified in _OWNER_ONLY_CMDS and getattr(ctx.author, "id", None) != OWNER_ID:
+        return
     usage = _command_usage(ctx)
     if isinstance(error, commands.MissingRequiredArgument):
         await ctx.send(f"{EMOJI['cross']} Missing argument. Usage: `{usage}`")
@@ -73,15 +75,15 @@ async def command_usage_error(ctx, error):
     elif isinstance(error, (commands.BadArgument, commands.RoleNotFound, commands.ChannelNotFound)):
         await ctx.send(f"{EMOJI['cross']} Invalid argument. Usage: `{usage}`")
     elif isinstance(error, commands.MissingPermissions):
-        await ctx.send(f"{EMOJI['cross']} You need the required permissions to use `{ctx.command.qualified_name}`.")
+        await ctx.send(f"{EMOJI['cross']} You need the required permissions to use `{qualified}`.")
     elif isinstance(error, commands.BotMissingPermissions):
-        await ctx.send(f"{EMOJI['cross']} I'm missing permissions needed for `{ctx.command.qualified_name}`.")
+        await ctx.send(f"{EMOJI['cross']} I'm missing permissions needed for `{qualified}`.")
     elif isinstance(error, commands.CheckFailure):
-        await ctx.send(f"{EMOJI['cross']} You can't use `{ctx.command.qualified_name}` here.")
+        await ctx.send(f"{EMOJI['cross']} You can't use `{qualified}` here.")
     elif isinstance(error, commands.CommandOnCooldown):
         await ctx.send(f"{EMOJI['loading']} Slow down - try again in {error.retry_after:.1f}s.")
     else:
-        print(f"Command error in {ctx.command.qualified_name}: {error}")
+        print(f"Command error in {qualified}: {error}")
         await ctx.send(f"{EMOJI['cross']} Something went wrong running that. Check logs.")
 
 

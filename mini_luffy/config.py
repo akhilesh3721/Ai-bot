@@ -17,7 +17,7 @@ def _load_env():
             key, _, value = line.partition("=")
             key = key.strip().removeprefix("export ").strip()
             value = value.strip()
-            if value[:1] in "\"'" and value[-1:] == value[:1]:
+            if len(value) >= 2 and value[0] in "\"'" and value[-1] == value[0]:
                 value = value[1:-1]
             else:
                 value = value.split(" #")[0].strip()
@@ -200,8 +200,9 @@ HEAVY_TASK_PATTERN = re.compile(
     r"geometry|probability|statistics|theorem|matrix|algorithm|complexity|debug|traceback|"
     r"stack trace|compile|refactor|implement|optimi[sz]e)\b"
     r"|\b(?:code|coding|program|programming|script|function|class|bug|error|exception|"
-    r"python|javascript|typescript|java|c\+\+|rust|golang|html|css|sql|regex|bash|shell|"
+    r"python|javascript|typescript|java|rust|golang|html|css|sql|regex|bash|shell|"
     r"database|json)\b"
+    r"|(?<!\w)c\+\+(?!\w)"
     r"|\b(?:explain|analy[sz]e|analysis|compare|comparison|contrast|evaluate|assess|"
     r"critique|advantages|disadvantages|pros and cons|step[- ]by[- ]step|reasoning|"
     r"logic puzzle|riddle|strategy|architecture|in detail|detailed|deep dive|thorough|"
@@ -304,20 +305,26 @@ VISION_MODELS = list(dict.fromkeys(_vision_chain))
 
 # Optional secondary OpenAI-compatible vision provider used when primary vision fails
 # (e.g. NVIDIA's hosted HTTP 503 safety-screening outages or Gemini quota caps).
-# Note: when GEMINI_API_KEY is set, Gemini is already in VISION_MODELS above; this
-# also lets you plug in Groq or any other OpenAI-compatible vision endpoint.
-VISION_FALLBACK_API_KEY = (
-    os.getenv("VISION_FALLBACK_API_KEY")
-    or os.getenv("GEMINI_API_KEY")
-    or os.getenv("GROQ_API_KEY")
-    or ""
-).strip()
-_vision_fallback_base = os.getenv("VISION_FALLBACK_BASE_URL", "").strip()
-if not _vision_fallback_base:
-    if os.getenv("GEMINI_API_KEY"):
+# When GEMINI_API_KEY is already active in VISION_MODELS, prefer GROQ_API_KEY instead of
+# duplicating Gemini; explicit VISION_FALLBACK_API_KEY requires VISION_FALLBACK_BASE_URL.
+GROQ_API_KEY = (os.getenv("GROQ_API_KEY") or "").strip() or None
+_explicit_vision_fb_key = (os.getenv("VISION_FALLBACK_API_KEY") or "").strip()
+_vision_fallback_base = (os.getenv("VISION_FALLBACK_BASE_URL") or "").strip()
+_gemini_in_vision = any(m.startswith(("gemini-", "gemma-4-")) for m in VISION_MODELS)
+
+if _explicit_vision_fb_key:
+    VISION_FALLBACK_API_KEY = _explicit_vision_fb_key
+elif not _gemini_in_vision and GEMINI_API_KEY:
+    VISION_FALLBACK_API_KEY = GEMINI_API_KEY
+    if not _vision_fallback_base:
         _vision_fallback_base = GEMINI_BASE_URL
-    elif os.getenv("GROQ_API_KEY"):
+elif GROQ_API_KEY:
+    VISION_FALLBACK_API_KEY = GROQ_API_KEY
+    if not _vision_fallback_base:
         _vision_fallback_base = "https://api.groq.com/openai/v1"
+else:
+    VISION_FALLBACK_API_KEY = ""
+
 VISION_FALLBACK_BASE_URL = _vision_fallback_base
 _vision_fallback_models = _env_models("VISION_FALLBACK_MODELS")
 if not _vision_fallback_models:
@@ -326,7 +333,10 @@ if not _vision_fallback_models:
     elif _vision_fallback_base.startswith("https://api.groq.com"):
         _vision_fallback_models = ["meta-llama/llama-4-scout-17b-16e-instruct"]
 VISION_FALLBACK_MODELS = _vision_fallback_models
-VISION_FALLBACK_TIMEOUT_SECONDS = float(os.getenv("VISION_FALLBACK_TIMEOUT_SECONDS", "25"))
+try:
+    VISION_FALLBACK_TIMEOUT_SECONDS = max(1.0, float(os.getenv("VISION_FALLBACK_TIMEOUT_SECONDS", "25")))
+except (TypeError, ValueError):
+    VISION_FALLBACK_TIMEOUT_SECONDS = 25.0
 
 # Deep research is opt-in only: keep Kimi K3.1 Pro first when NVIDIA is available so
 # Gemini's smaller daily quota stays free for normal chat & coding; fall back across both.

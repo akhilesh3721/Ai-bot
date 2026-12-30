@@ -34,27 +34,36 @@ def _get_client():
 
 def web_search(query: str) -> str:
     """Return concise search context, or an empty string when search is not configured."""
+    query = (query or "").strip() if isinstance(query, str) else ""
+    if not query:
+        return ""
     client = _get_client()
     if client is None:
         return ""
 
     try:
         result = client.search(
-            query=query,
+            query=query[:400],
             max_results=5,
             search_depth="basic",
             include_answer=True,
         )
+        if not isinstance(result, dict):
+            return ""
         parts = []
         answer = result.get("answer")
         if isinstance(answer, str) and answer.strip():
-            parts.append(f"Quick answer: {answer.strip()}\n\n")
-        for item in result.get("results", []):
-            title = str(item.get("title", "")).strip()
-            content = str(item.get("content", "")).strip()[:800]
-            url = str(item.get("url", "")).strip()
-            parts.append(f"Title: {title}\nContent: {content}\nSource: {url}\n\n")
-        return "".join(parts)
+            parts.append(f"Quick answer: {answer.strip()[:1000]}\n\n")
+        raw_results = result.get("results")
+        if isinstance(raw_results, list):
+            for item in raw_results:
+                if not isinstance(item, dict):
+                    continue
+                title = str(item.get("title") or "").strip()[:200]
+                content = str(item.get("content") or "").strip()[:500]
+                url = str(item.get("url") or "").strip()[:500]
+                parts.append(f"Title: {title}\nContent: {content}\nSource: {url}\n\n")
+        return "".join(parts)[:3800]
     except Exception as exc:
         print(f"Web search unavailable: {exc}")
         return ""

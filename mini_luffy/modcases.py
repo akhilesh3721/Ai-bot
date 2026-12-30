@@ -68,10 +68,36 @@ def _guild_data(guild_id):
         mod_cases[guild_id] = data
     return data
 
+async def resolve_member(guild, user_id):
+    """Fetch a guild member from cache, falling back to HTTP when intents.members is disabled."""
+    if guild is None or user_id is None:
+        return None
+    member = guild.get_member(user_id)
+    if member is not None:
+        return member
+    fetcher = getattr(guild, "fetch_member", None)
+    if not callable(fetcher):
+        return None
+    try:
+        return await fetcher(user_id)
+    except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+        return None
+    except Exception:
+        return None
+
+
+def _parse_iso_utc(raw):
+    when = datetime.fromisoformat(str(raw))
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    return when
+
+
 def add_case(guild_id, case_type, moderator_id, target_id, reason, duration=None):
     guild_data = _guild_data(guild_id)
+    prev_next = guild_data.get("next_case", 1)
     try:
-        case_id = int(guild_data.get("next_case", 1))
+        case_id = int(prev_next)
     except (TypeError, ValueError):
         case_id = 1
     if case_id < 1:
@@ -90,7 +116,13 @@ def add_case(guild_id, case_type, moderator_id, target_id, reason, duration=None
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
     guild_data["cases"].append(case)
-    save_mod_cases()
+    try:
+        save_mod_cases()
+    except Exception:
+        guild_data["next_case"] = prev_next
+        if guild_data["cases"] and guild_data["cases"][-1] is case:
+            guild_data["cases"].pop()
+        raise
     return case
 
 def get_case(guild_id, case_id):
@@ -159,7 +191,7 @@ async def post_mod_log_to_guild(guild, moderator, case, action_title, color=None
     channel = guild.get_channel(channel_id)
     if not channel:
         return
-    target = guild.get_member(case["target_id"])
+    target = await resolve_member(guild, case["target_id"])
     target_display = target.mention if target else f"<@{case['target_id']}>"
     avatar = getattr(target, "display_avatar", None) if target else None
     embed = _case_card(
@@ -197,7 +229,7 @@ def build_case_detail_embed(guild, case):
     if case.get("duration"):
         embed.add_field(name="Duration", value=str(case["duration"])[:1024], inline=True)
     try:
-        when = datetime.fromisoformat(str(case["timestamp"]))
+        when = _parse_iso_utc(case["timestamp"])
         embed.add_field(name="When", value=f"<t:{int(when.timestamp())}:F> (<t:{int(when.timestamp())}:R>)", inline=False)
     except (KeyError, ValueError, TypeError):
         pass
@@ -271,12 +303,12 @@ class CasesPager(LuffyPanel):
         for case in records[start : start + CASES_PER_PAGE]:
             emoji, label, _ = case_style(case.get("type"))
             duration = f" • {case['duration']}" if case.get("duration") else ""
-            reason = str(case.get("reason") or "No reason provided.")
-            if case.get("removed"):
-                reason = f"~~{reason}~~ *(removed)*"
-            reason = reason[:900]
+            raw_reason = str(case.get("reason") or "No reason provided.")
+            if len(raw_reason) > 360:
+                raw_reason = raw_reason[:359] + "…"
+            reason = f"~~{raw_reason}~~ *(removed)*" if case.get("removed") else raw_reason
             try:
-                when = datetime.fromisoformat(str(case.get("timestamp") or ""))
+                when = _parse_iso_utc(case.get("timestamp") or "")
                 when_text = f"<t:{int(when.timestamp())}:R>"
             except (ValueError, TypeError):
                 when_text = str(case.get("timestamp") or "")[:10]
@@ -285,7 +317,7 @@ class CasesPager(LuffyPanel):
                 value=f"By <@{case.get('moderator_id')}>  •  {when_text}\n{reason}"[:1024],
                 inline=False,
             )
-        embed.set_footer(text=f"Newest first • ,case <id> for full details")
+        embed.set_footer(text="Newest first • ,case <id> for full details")
         return style_embed(embed)
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
@@ -335,7 +367,11 @@ class CasesPager(LuffyPanel):
 
 def build_member_cases_embed(guild, member, warnings_only=False):
     """First page of a member's history (kept for callers that just want an embed)."""
-    return CasesPager(guild, member, 0, warnings_only).embed()
+    pager = CasesPager(guild, member, 0, warnings_only)
+    try:
+        return pager.embed()
+    finally:
+        pager.stop()
 
 
 def has_mod_permission(member, perms):
@@ -394,11 +430,6 @@ class ConfirmView(LuffyPanel):
     async def on_timeout(self):
         for child in self.controls:
             child.disabled = True
-        if self.message:
-            try:
-                await self.message.edit(view=self)
-            except Exception:
-                pass
 
     @panel_button(label="Yes", style=discord.ButtonStyle.success)
     async def confirm_yes(self, interaction: discord.Interaction, button: discord.ui.Button):

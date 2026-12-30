@@ -77,8 +77,7 @@ def _resolve_model(model: str, explicit_client=None):
     raw = (model or "").strip()
     if explicit_client is not None:
         bare = raw.split(":", 1)[1].strip() if raw.lower().startswith(("gemini:", "nvidia:")) else raw
-        provider = "gemini" if _is_gemini_model(bare) else "custom"
-        return explicit_client, bare, provider
+        return explicit_client, bare, "custom"
 
     lower = raw.lower()
     if lower.startswith("gemini:"):
@@ -122,17 +121,26 @@ def complete(
     if provider == "gemini":
         if bare_model in _GEMINI_THINKING_MODELS:
             kwargs["reasoning_effort"] = "low"
-    else:
+    elif provider == "nvidia":
         extra_body = _copy_extra_body(_NVIDIA_MODEL_OPTIONS.get(bare_model, {}))
         if extra_options:
             extra_body.update(_copy_extra_body(extra_options))
         if extra_body:
             kwargs["extra_body"] = extra_body
+    elif extra_options:
+        kwargs["extra_body"] = _copy_extra_body(extra_options)
 
     if timeout is not None:
         kwargs["timeout"] = timeout
 
     resp = active_client.chat.completions.create(**kwargs)
+    choices = getattr(resp, "choices", None) or []
+    if not choices:
+        raise ValueError("model returned no choices")
+    choice = choices[0]
+    message = getattr(choice, "message", None)
+    text = getattr(message, "content", None)
+    valid_text = isinstance(text, str) and bool(text.strip())
     usage = getattr(resp, "usage", None)
     with _stats_lock:
         if usage:
@@ -140,14 +148,13 @@ def complete(
             bot_stats["completion_tokens"] = bot_stats.get("completion_tokens", 0) + (
                 getattr(usage, "completion_tokens", 0) or 0
             )
-        bot_stats[stat] = bot_stats.get(stat, 0) + 1
+        if valid_text:
+            bot_stats[stat] = bot_stats.get(stat, 0) + 1
         try:
             save_stats()
         except Exception as e:
             print(f"Couldn't save bot stats: {e!r}")
-    choice = resp.choices[0]
-    text = choice.message.content
-    if not isinstance(text, str) or not text.strip():
+    if not valid_text:
         raise ValueError(
             f"model returned an empty response (finish_reason={getattr(choice, 'finish_reason', None)!r})"
         )

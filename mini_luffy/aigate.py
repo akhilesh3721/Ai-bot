@@ -19,6 +19,7 @@ import time
 
 from .config import EMOJI, OWNER_ID
 from .core import bot
+from .storage import get_guild_prefix
 from .store import load_json, save_json
 
 AI_GATE_FILE = "ai_unlocked.json"
@@ -36,7 +37,12 @@ _last_notice = {}                # guild_id -> ts
 
 
 def _save():
-    save_json(AI_GATE_FILE, _data)
+    try:
+        save_json(AI_GATE_FILE, _data)
+        return True
+    except Exception as exc:
+        print(f"[AIGate] Failed to save {AI_GATE_FILE}: {exc!r}")
+        return False
 
 def _hash(code):
     return hashlib.sha256(code.strip().upper().encode()).hexdigest()
@@ -60,6 +66,11 @@ def ai_allowed_ctx(ctx):
 def locked_notice_due(guild_id):
     """True at most once per NOTICE_COOLDOWN, so a locked server isn't spammed with replies."""
     now = time.time()
+    if len(_last_notice) > 256:
+        cutoff = now - NOTICE_COOLDOWN
+        for gid, ts in list(_last_notice.items()):
+            if ts < cutoff:
+                _last_notice.pop(gid, None)
     if now - _last_notice.get(guild_id, 0) < NOTICE_COOLDOWN:
         return False
     _last_notice[guild_id] = now
@@ -88,11 +99,15 @@ async def aicode(ctx, uses: int = 1):
     code = f"LUFFY-{secrets.token_hex(2).upper()}-{secrets.token_hex(2).upper()}"
     code_hash = _hash(code)
     _data["codes"][code_hash] = {"uses": uses, "created": int(time.time())}
-    _save()
+    if not _save():
+        _data["codes"].pop(code_hash, None)
+        await ctx.send(f"{EMOJI['cross']} Couldn't save the unlock code right now.")
+        return
     try:
+        prefix = get_guild_prefix(ctx)
         await ctx.send(
             f"{EMOJI['permission']} New AI unlock code (**{uses}** use{'s' if uses != 1 else ''}):\n`{code}`\n"
-            f"Redeem with `,unlockai {code}` in the target server. "
+            f"Redeem with `{prefix}unlockai {code}` in the target server. "
             f"Use this in a private channel and delete the message once you've shared it."
         )
     except Exception:
@@ -116,10 +131,14 @@ async def unlockai(ctx, code: str = None):
     if code is None:
         if _is_owner(ctx):
             _data["guilds"][gid] = {"at": int(time.time()), "by": ctx.author.id, "via": "owner"}
-            _save()
+            if not _save():
+                _data["guilds"].pop(gid, None)
+                await ctx.send(f"{EMOJI['cross']} Couldn't save AI unlock state.")
+                return
             await ctx.send(f"{EMOJI['unlock']} AI unlocked on this server.")
         else:
-            await ctx.send(f"{EMOJI['lockx']} Usage: `,unlockai <code>` - get a code from the bot owner.")
+            prefix = get_guild_prefix(ctx)
+            await ctx.send(f"{EMOJI['lockx']} Usage: `{prefix}unlockai <code>` - get a code from the bot owner.")
         return
     try:
         await ctx.message.delete()  # hide the code from the channel
@@ -139,11 +158,16 @@ async def unlockai(ctx, code: str = None):
         _save()
         await ctx.send(f"{EMOJI['cross']} Invalid or already-used code.")
         return
+    prev_entry = dict(entry)
     entry["uses"] = uses_value - 1
     if entry["uses"] <= 0:
         _data["codes"].pop(code_hash, None)
     _data["guilds"][gid] = {"at": int(time.time()), "by": ctx.author.id, "via": "code"}
-    _save()
+    if not _save():
+        _data["guilds"].pop(gid, None)
+        _data["codes"][code_hash] = prev_entry
+        await ctx.send(f"{EMOJI['cross']} Couldn't save AI unlock state. Please try again.")
+        return
     await ctx.send(f"{EMOJI['unlock']} **AI unlocked** on this server. Mention me or reply to me to chat.")
 
 @bot.command(name="lockai", with_app_command=False)
@@ -151,10 +175,14 @@ async def lockai(ctx, guild_id: int = None):
     if not _is_owner(ctx):
         return
     target = guild_id or (ctx.guild.id if ctx.guild else None)
-    if target is None or _data["guilds"].pop(str(target), None) is None:
+    prev = _data["guilds"].pop(str(target), None) if target is not None else None
+    if target is None or prev is None:
         await ctx.send("That server wasn't unlocked.")
         return
-    _save()
+    if not _save():
+        _data["guilds"][str(target)] = prev
+        await ctx.send(f"{EMOJI['cross']} Couldn't save AI lock state.")
+        return
     await ctx.send(f"{EMOJI['lockx']} AI locked for `{target}`.")
 
 @bot.command(name="ailist", with_app_command=False)
@@ -187,13 +215,22 @@ async def ailist(ctx):
 async def revokecodes(ctx):
     if not _is_owner(ctx):
         return
-    n = len(_data["codes"])
+    prev_codes = dict(_data["codes"])
+    n = len(prev_codes)
     _data["codes"].clear()
-    _save()
+    if not _save():
+        _data["codes"].update(prev_codes)
+        await ctx.send(f"{EMOJI['cross']} Couldn't save revoked codes state.")
+        return
     await ctx.send(f"{EMOJI['trash']} Deleted **{n}** unused code(s).")
 
 @bot.command(name="aistatus")
 async def aistatus(ctx):
     if ctx.guild is None:
         return
-    await ctx.send(f"{EMOJI['unlock']} AI is **unlocked** on this server." if is_ai_unlocked(ctx.guild.id) else locked_text())
+    prefix = get_guild_prefix(ctx)
+    await ctx.send(
+        f"{EMOJI['unlock']} AI is **unlocked** on this server."
+        if is_ai_unlocked(ctx.guild.id)
+        else locked_text(prefix)
+    )

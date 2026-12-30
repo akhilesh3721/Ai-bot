@@ -44,9 +44,12 @@ COLOR_PRESETS = {
 }
 
 
-def _can_send_container(member) -> bool:
+def _can_send_container(member, channel=None) -> bool:
     if getattr(member, "id", None) == OWNER_ID:
         return True
+    if channel is not None and hasattr(channel, "permissions_for"):
+        perms = channel.permissions_for(member)
+        return bool(getattr(perms, "manage_messages", False) or getattr(perms, "manage_guild", False))
     perms = getattr(member, "guild_permissions", None)
     return bool(getattr(perms, "manage_messages", False) or getattr(perms, "manage_guild", False))
 
@@ -67,7 +70,11 @@ def _parse_accent(raw: str | None) -> discord.Color | None:
 def _parse_urls(raw: str | None, *, limit: int = MAX_GALLERY_IMAGES) -> list[str]:
     if not raw or not raw.strip():
         return []
-    parts = [p.strip() for p in re.split(r"[\n,]+", raw) if p.strip()]
+    text = raw.strip()
+    if limit == 1:
+        parts = [text]
+    else:
+        parts = [p.strip() for p in re.split(r"[\n]+|,\s+(?=https?://)", text) if p.strip()]
     out = []
     for url in parts[:limit]:
         if not URL_RE.match(url):
@@ -99,12 +106,22 @@ def _parse_link_buttons(raw: str | None) -> list[tuple[str, str]]:
     return out
 
 
+def _take_budget(text: str, budget: list[int]) -> str:
+    if not text or budget[0] <= 0:
+        return ""
+    if len(text) > budget[0]:
+        text = text[: max(0, budget[0] - 1)] + "…"
+    budget[0] -= len(text)
+    return text
+
+
 def build_v2_container_view(state: dict, *, preview: bool = False) -> discord.ui.LayoutView:
     """Construct a pure native Components V2 LayoutView directly from builder state."""
     view = discord.ui.LayoutView(timeout=None)
     accent = state.get("accent")
     spoiler = bool(state.get("spoiler", False))
     sep_mode = state.get("separator", "small")  # "none" | "small" | "large"
+    budget = [3800]
 
     def _add_sep(target):
         if sep_mode == "none":
@@ -128,20 +145,25 @@ def build_v2_container_view(state: dict, *, preview: bool = False) -> discord.ui
     show_timestamp = bool(state.get("timestamp", False))
 
     if header:
-        container.add_item(discord.ui.TextDisplay(f"**{header}**" if not (header.startswith("**") and header.endswith("**")) else header))
-        if body or thumb or images or footer or buttons:
-            _add_sep(container)
+        hdr_raw = f"**{header}**" if not (header.startswith("**") and header.endswith("**")) else header
+        hdr_text = _take_budget(hdr_raw, budget)
+        if hdr_text:
+            container.add_item(discord.ui.TextDisplay(hdr_text))
+            if body or thumb or images or footer or buttons:
+                _add_sep(container)
 
     if body:
-        if thumb:
-            container.add_item(
-                discord.ui.Section(
-                    discord.ui.TextDisplay(body[:3500]),
-                    accessory=discord.ui.Thumbnail(thumb),
+        body_text = _take_budget(body[:3500], budget)
+        if body_text:
+            if thumb:
+                container.add_item(
+                    discord.ui.Section(
+                        discord.ui.TextDisplay(body_text),
+                        accessory=discord.ui.Thumbnail(thumb),
+                    )
                 )
-            )
-        else:
-            container.add_item(discord.ui.TextDisplay(body[:3500]))
+            else:
+                container.add_item(discord.ui.TextDisplay(body_text))
     elif thumb:
         container.add_item(
             discord.ui.Section(
@@ -160,15 +182,19 @@ def build_v2_container_view(state: dict, *, preview: bool = False) -> discord.ui
             container.add_item(gallery)
         except Exception as e:
             print(f"[Container] MediaGallery unavailable: {e!r}")
-            container.add_item(discord.ui.TextDisplay("\n".join(images[:MAX_GALLERY_IMAGES])))
+            fb = _take_budget("\n".join(images[:MAX_GALLERY_IMAGES]), budget)
+            if fb:
+                container.add_item(discord.ui.TextDisplay(fb))
 
     footer_line = footer
     if show_timestamp:
         stamp = f"<t:{int(datetime.datetime.now(datetime.timezone.utc).timestamp())}:R>"
         footer_line = f"{footer_line}  •  {stamp}" if footer_line else stamp
     if footer_line:
-        _add_sep(container)
-        container.add_item(discord.ui.TextDisplay(f"-# {footer_line[:500]}"))
+        f_text = _take_budget(f"-# {footer_line[:500]}", budget)
+        if f_text:
+            _add_sep(container)
+            container.add_item(discord.ui.TextDisplay(f_text))
 
     if buttons:
         _add_sep(container)
@@ -208,7 +234,7 @@ class _StyleMediaModal(discord.ui.Modal, title="Style & Media"):
     accent = discord.ui.TextInput(label="Accent (none, preset, or #HEX)", required=False, max_length=20, placeholder="none / violet / green / #FF4D6D")
     separator = discord.ui.TextInput(label="Dividers (none, small, large)", required=False, max_length=10, placeholder="small")
     thumbnail = discord.ui.TextInput(label="Thumbnail URL (Section accessory)", required=False, max_length=500, placeholder="https://example.com/icon.png")
-    images = discord.ui.TextInput(label="Gallery Image URLs (1-4, comma/newline)", style=discord.TextStyle.paragraph, required=False, max_length=1200, placeholder="https://example.com/banner.png")
+    images = discord.ui.TextInput(label="Gallery Image URLs (1-4, newline or ', ')", style=discord.TextStyle.paragraph, required=False, max_length=1200, placeholder="https://example.com/banner.png")
 
     def __init__(self, builder: "ContainerBuilderView"):
         super().__init__()
@@ -270,6 +296,8 @@ class ContainerBuilderView(discord.ui.LayoutView):
         super().__init__(timeout=600)
         self.author_id = author_id
         self.target_channel = target_channel
+        self.message = None
+        self._sending = False
         self.state = initial_state or {
             "header": f"{EMOJI['sparkles']} Announcement",
             "body": "Use **Edit Content**, **Style & Media**, and **Link Buttons** below to customize every Components V2 feature.\n\nPress **Send** when it looks right!",
@@ -283,6 +311,16 @@ class ContainerBuilderView(discord.ui.LayoutView):
             "timestamp": False,
         }
         self.rebuild()
+
+    async def on_timeout(self):
+        for child in self.walk_children():
+            if hasattr(child, "disabled"):
+                child.disabled = True
+        if getattr(self, "message", None):
+            try:
+                await self.message.edit(view=self)
+            except Exception:
+                pass
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.author_id:
@@ -342,19 +380,27 @@ class ContainerBuilderView(discord.ui.LayoutView):
             await inter.response.edit_message(view=self)
 
         async def _send(inter):
-            final_view = build_v2_container_view(self.state, preview=False)
-            try:
-                sent = await self.target_channel.send(view=final_view)
-            except Exception as e:
-                await inter.response.send_message(f"{EMOJI['cross']} Couldn't send container: {e}", ephemeral=True)
+            if self._sending:
+                await inter.response.send_message(f"{EMOJI['clock']} Already sending…", ephemeral=True)
                 return
-            jump = getattr(sent, "jump_url", None)
-            done = discord.ui.LayoutView(timeout=None)
-            dc = discord.ui.Container(accent_colour=None)
-            dc.add_item(discord.ui.TextDisplay(f"{EMOJI['check']} Sent container to {ch_mention}!" + (f" [Jump to message]({jump})" if jump else "")))
-            done.add_item(dc)
-            await inter.response.edit_message(view=done)
-            self.stop()
+            self._sending = True
+            try:
+                await inter.response.defer()
+                final_view = build_v2_container_view(self.state, preview=False)
+                try:
+                    sent = await self.target_channel.send(view=final_view, allowed_mentions=discord.AllowedMentions.none())
+                except Exception as e:
+                    await inter.followup.send(f"{EMOJI['cross']} Couldn't send container: {e}", ephemeral=True)
+                    return
+                jump = getattr(sent, "jump_url", None)
+                done = discord.ui.LayoutView(timeout=None)
+                dc = discord.ui.Container(accent_colour=None)
+                dc.add_item(discord.ui.TextDisplay(f"{EMOJI['check']} Sent container to {ch_mention}!" + (f" [Jump to message]({jump})" if jump else "")))
+                done.add_item(dc)
+                await inter.edit_original_response(view=done)
+                self.stop()
+            finally:
+                self._sending = False
 
         async def _cancel(inter):
             done = discord.ui.LayoutView(timeout=None)
@@ -377,10 +423,10 @@ class ContainerBuilderView(discord.ui.LayoutView):
 @commands.guild_only()
 async def container_cmd(ctx, channel: discord.TextChannel = None, *, quick: str = None):
     """Open an interactive Components V2 Container Builder, or quick-send with `Header | Body`."""
-    if not _can_send_container(ctx.author):
-        await ctx.send(f"{EMOJI['cross']} You need **Manage Messages** or **Manage Server** to send containers.")
-        return
     target = channel or ctx.channel
+    if not _can_send_container(ctx.author, target):
+        await ctx.send(f"{EMOJI['cross']} You need **Manage Messages** or **Manage Server** in {target.mention} to send containers.")
+        return
 
     # Quick one-liner send mode: ,container [#channel] Header | Body text
     if quick and quick.strip():
@@ -391,7 +437,7 @@ async def container_cmd(ctx, channel: discord.TextChannel = None, *, quick: str 
             state = {"header": "", "body": quick.strip(), "separator": "none", "accent": None}
         final_view = build_v2_container_view(state, preview=False)
         try:
-            sent = await target.send(view=final_view)
+            sent = await target.send(view=final_view, allowed_mentions=discord.AllowedMentions.none())
         except Exception as e:
             await ctx.send(f"{EMOJI['cross']} Couldn't send container: {e}")
             return
@@ -400,4 +446,4 @@ async def container_cmd(ctx, channel: discord.TextChannel = None, *, quick: str 
         return
 
     builder = ContainerBuilderView(ctx.author.id, target)
-    await ctx.send(view=builder)
+    builder.message = await ctx.send(view=builder)

@@ -40,10 +40,10 @@ def _get_supabase():
         return _supabase
 
 
-def save_memory(user_id: Any, username: str, message: str) -> None:
+def save_memory(user_id: Any, username: str, message: str) -> bool:
     supabase = _get_supabase()
     if supabase is None:
-        return
+        return False
     try:
         supabase.table("memories").insert(
             {
@@ -52,40 +52,44 @@ def save_memory(user_id: Any, username: str, message: str) -> None:
                 "message": message,
             }
         ).execute()
+        return True
     except Exception as exc:  # pragma: no cover - depends on remote service
         print(f"Couldn't save memory: {exc}")
+        return False
 
 
-def get_memory(user_id: Any) -> list[dict[str, Any]]:
+def get_memory(user_id: Any, limit: int = 50) -> list[dict[str, Any]]:
     supabase = _get_supabase()
     if supabase is None:
         return []
     try:
-        result = (
-            supabase.table("memories")
-            .select("*")
-            .eq("user_id", str(user_id))
-            .execute()
-        )
+        query = supabase.table("memories").select("*").eq("user_id", str(user_id))
+        try:
+            result = query.order("id", desc=True).limit(limit).execute()
+            data = getattr(result, "data", None)
+            if isinstance(data, list):
+                return list(reversed(data))
+        except Exception:
+            pass
+        result = supabase.table("memories").select("*").eq("user_id", str(user_id)).execute()
         data = getattr(result, "data", None)
-        return data if isinstance(data, list) else []
+        return data[-limit:] if isinstance(data, list) else []
     except Exception as exc:  # pragma: no cover - depends on remote service
         print(f"Couldn't load memory: {exc}")
         return []
 
 
-def clear_memory(user_id: Any) -> None:
-    """FIX: this was imported (`from memory import clear_memory`) by the
-    ,clearmemory command but never actually existed, so the command silently
-    did nothing (the ImportError was swallowed). Now it really deletes the
-    user's raw Supabase chat log."""
+def clear_memory(user_id: Any) -> bool:
+    """Deletes the user's raw Supabase chat log. Returns True on success."""
     supabase = _get_supabase()
     if supabase is None:
-        return
+        return False
     try:
         supabase.table("memories").delete().eq("user_id", str(user_id)).execute()
+        return True
     except Exception as exc:  # pragma: no cover - depends on remote service
         print(f"Couldn't clear memory: {exc}")
+        return False
 
 
 # ============================================================
@@ -102,17 +106,29 @@ FACT_CHAR_CAP = 200
 _profiles_lock = threading.Lock()
 
 
-def _load_profiles() -> dict:
+def _load_profiles() -> dict | None:
+    """Returns dict on success or missing file; backs up corrupt file and returns None on read/parse errors."""
     try:
         with open(PROFILES_FILE, "r", encoding="utf-8") as f:
             data = json.load(f)
-    except (FileNotFoundError, IsADirectoryError, PermissionError, OSError,
-            UnicodeError, json.JSONDecodeError):
+    except FileNotFoundError:
         return {}
-    return data if isinstance(data, dict) else {}
+    except (UnicodeError, json.JSONDecodeError) as exc:
+        print(f"Corrupt {PROFILES_FILE}: {exc}")
+        try:
+            backup = f"{PROFILES_FILE}.corrupt"
+            if not os.path.exists(backup):
+                os.replace(PROFILES_FILE, backup)
+        except OSError:
+            pass
+        return None
+    except (IsADirectoryError, PermissionError, OSError) as exc:
+        print(f"Couldn't read {PROFILES_FILE}: {exc}")
+        return None
+    return data if isinstance(data, dict) else None
 
 
-def _save_profiles(data: dict) -> None:
+def _save_profiles(data: dict) -> bool:
     # Atomic write with a unique temp file in the same directory so a crash
     # mid-write can't corrupt the file and concurrent saves can't collide.
     tmp_path = None
@@ -132,8 +148,10 @@ def _save_profiles(data: dict) -> None:
             os.fsync(f.fileno())
         os.replace(tmp_path, PROFILES_FILE)
         tmp_path = None
+        return True
     except OSError as exc:
         print(f"Couldn't save profiles: {exc}")
+        return False
     finally:
         if tmp_path:
             try:
@@ -154,7 +172,7 @@ def get_profile(user_id: Any) -> dict:
     """Returns {"nickname": str|None, "facts": [str, ...], "username": str,
     "interactions": int, "last_language": str|None}."""
     with _profiles_lock:
-        profiles = _load_profiles()
+        profiles = _load_profiles() or {}
     profile = profiles.get(str(user_id))
     if not isinstance(profile, dict):
         profile = {}
@@ -189,6 +207,8 @@ def set_nickname(user_id: Any, username: str, nickname: str) -> None:
     nickname = nickname.strip()[:50]
     with _profiles_lock:
         profiles = _load_profiles()
+        if profiles is None:
+            return
         entry = _profile_entry(profiles, user_id)
         entry["nickname"] = nickname
         entry["username"] = username
@@ -203,6 +223,8 @@ def remember_fact(user_id: Any, username: str, fact: str) -> None:
         return
     with _profiles_lock:
         profiles = _load_profiles()
+        if profiles is None:
+            return
         entry = _profile_entry(profiles, user_id)
         entry["username"] = username
         facts = entry.get("facts")
@@ -221,6 +243,8 @@ def bump_interaction(user_id: Any, username: str, language: str | None = None) -
     regulars, default to Manglish faster if they usually use it)."""
     with _profiles_lock:
         profiles = _load_profiles()
+        if profiles is None:
+            return 0
         entry = _profile_entry(profiles, user_id)
         entry["username"] = username
         interactions = entry.get("interactions", 0)
@@ -234,9 +258,11 @@ def bump_interaction(user_id: Any, username: str, language: str | None = None) -
         return interactions
 
 
-def forget_profile(user_id: Any) -> None:
+def forget_profile(user_id: Any) -> bool:
     """Clears nickname + remembered facts for a user (,forget command)."""
     with _profiles_lock:
         profiles = _load_profiles()
+        if profiles is None:
+            return False
         profiles.pop(str(user_id), None)
-        _save_profiles(profiles)
+        return _save_profiles(profiles)

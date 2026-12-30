@@ -9,12 +9,15 @@ Security notes:
 - response size, timeout, redirects and extracted text are capped
 """
 
+import http.client
 import ipaddress
 import re
 import socket
+import ssl
 import threading
 import time
 import urllib.request
+import zlib
 from concurrent.futures import ThreadPoolExecutor
 from html.parser import HTMLParser
 from urllib.parse import urljoin, urlparse
@@ -43,7 +46,7 @@ ALLOWED_CONTENT_TYPES = (
 
 _URL_RE = re.compile(r"https?://[^\s<>\"'`]+", re.IGNORECASE)
 _cache_lock = threading.Lock()
-_cache = {}  # url -> (stored_at, result_dict)
+_cache = {}  # (url, max_chars) -> (stored_at, result_dict)
 
 
 def extract_urls(text, limit=MAX_URLS_PER_MESSAGE):
@@ -65,7 +68,7 @@ def extract_urls(text, limit=MAX_URLS_PER_MESSAGE):
 
 
 def _validate_url(url):
-    """Reject non-http(s), credential-bearing, local/private targets."""
+    """Reject non-http(s), credential-bearing, local/private targets. Returns `(parsed, pinned_ip_str)`."""
     if not isinstance(url, str) or len(url) > MAX_URL_CHARS:
         raise ValueError("URL is missing or too long")
     parsed = urlparse(url)
@@ -85,6 +88,7 @@ def _validate_url(url):
         raise ValueError(f"could not resolve host: {exc}") from exc
     if not infos:
         raise ValueError("host did not resolve")
+    first_ip = None
     for info in infos:
         address = (info[4] or ("",))[0]
         try:
@@ -93,29 +97,91 @@ def _validate_url(url):
             raise ValueError("host resolved to an invalid address")
         if not ip.is_global:
             raise ValueError("local/private network addresses are not allowed")
-    return parsed
+        if first_ip is None:
+            first_ip = str(ip)
+    return parsed, first_ip
 
 
-class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
-    max_redirections = 4
+class _PinnedHTTPConnection(http.client.HTTPConnection):
+    def __init__(self, host, port=None, *, pinned_ip, **kwargs):
+        super().__init__(host, port=port, **kwargs)
+        self._pinned_ip = pinned_ip
 
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        target = urljoin(req.full_url, newurl)
-        _validate_url(target)
-        return super().redirect_request(req, fp, code, msg, headers, target)
+    def connect(self):
+        sock = socket.create_connection((self._pinned_ip, self.port), self.timeout, self.source_address)
+        if self._tunnel_host:
+            self.sock = sock
+            self._tunnel()
+        self.sock = sock
 
 
-_OPENER = urllib.request.build_opener(_SafeRedirectHandler())
+class _PinnedHTTPSConnection(http.client.HTTPSConnection):
+    def __init__(self, host, port=None, *, pinned_ip, sni_host, **kwargs):
+        super().__init__(host, port=port, **kwargs)
+        self._pinned_ip = pinned_ip
+        self._sni_host = sni_host
+
+    def connect(self):
+        raw_sock = socket.create_connection((self._pinned_ip, self.port), self.timeout, self.source_address)
+        if self._tunnel_host:
+            self.sock = raw_sock
+            self._tunnel()
+        ctx = self._context if self._context is not None else ssl.create_default_context()
+        self.sock = ctx.wrap_socket(raw_sock, server_hostname=self._sni_host)
 
 
 def _open_url(request, timeout):
-    return _OPENER.open(request, timeout=timeout)
+    """Open URL with pinned IP validation across redirect hops to prevent DNS rebinding SSRF."""
+    current_url = request.full_url
+    headers = dict(request.header_items())
+    deadline = time.monotonic() + float(timeout)
+    for _hop in range(5):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("request timed out")
+        parsed, pinned_ip = _validate_url(current_url)
+        scheme = parsed.scheme.lower()
+        hostname = parsed.hostname
+        port = parsed.port or (443 if scheme == "https" else 80)
+        path = parsed.path or "/"
+        if parsed.query:
+            path = f"{path}?{parsed.query}"
+        req_headers = dict(headers)
+        host_header = hostname if ":" not in hostname else f"[{hostname}]"
+        if (scheme == "http" and port != 80) or (scheme == "https" and port != 443):
+            host_header = f"{host_header}:{port}"
+        req_headers["Host"] = host_header
+        if scheme == "https":
+            conn = _PinnedHTTPSConnection(
+                hostname, port=port, pinned_ip=pinned_ip, sni_host=hostname, timeout=remaining,
+                context=ssl.create_default_context(),
+            )
+        else:
+            conn = _PinnedHTTPConnection(hostname, port=port, pinned_ip=pinned_ip, timeout=remaining)
+        conn.request("GET", path, headers=req_headers)
+        resp = conn.getresponse()
+        if resp.status in (301, 302, 303, 307, 308):
+            location = resp.getheader("Location")
+            try:
+                resp.close()
+                conn.close()
+            except Exception:
+                pass
+            if not location:
+                raise ValueError(f"redirect HTTP {resp.status} missing Location")
+            current_url = urljoin(current_url, location)
+            continue
+        resp._luffy_conn = conn
+        resp._luffy_final_url = current_url
+        resp._luffy_deadline = deadline
+        return resp
+    raise ValueError("too many redirects")
 
 
 class _TextExtractor(HTMLParser):
     SKIP_TAGS = {
         "script", "style", "noscript", "svg", "template", "iframe",
-        "canvas", "form", "button", "select", "option",
+        "canvas", "form", "button", "select",
     }
     BLOCK_TAGS = {
         "p", "div", "br", "li", "tr", "td", "th", "table", "ul", "ol",
@@ -207,25 +273,42 @@ def _decode_bytes(raw, content_type):
         return raw.decode("utf-8", errors="replace")
 
 
-def _cache_get(url):
+def _decompress_body(raw: bytes, encoding: str) -> tuple[bytes, bool]:
+    enc = (encoding or "").strip().lower()
+    if not enc or enc == "identity":
+        return raw, False
+    if enc == "gzip":
+        dec = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    elif enc == "deflate":
+        dec = zlib.decompressobj()
+    else:
+        return raw, False
+    out = dec.decompress(raw, MAX_BYTES + 1)
+    truncated = len(out) > MAX_BYTES
+    return out[:MAX_BYTES], truncated
+
+
+def _cache_get(url, max_chars):
+    key = (url, int(max_chars))
     now = time.time()
     with _cache_lock:
-        item = _cache.get(url)
+        item = _cache.get(key)
         if not item:
             return None
         stored_at, result = item
         if now - stored_at > CACHE_TTL_SECONDS:
-            _cache.pop(url, None)
+            _cache.pop(key, None)
             return None
         return result
 
 
-def _cache_put(url, result):
+def _cache_put(url, max_chars, result):
+    key = (url, int(max_chars))
     with _cache_lock:
-        if len(_cache) >= MAX_CACHE_ENTRIES and url not in _cache:
-            oldest = min(_cache, key=lambda key: _cache[key][0])
+        if len(_cache) >= MAX_CACHE_ENTRIES and key not in _cache:
+            oldest = min(_cache, key=lambda k: _cache[k][0])
             _cache.pop(oldest, None)
-        _cache[url] = (time.time(), result)
+        _cache[key] = (time.time(), result)
 
 
 def clear_cache():
@@ -235,14 +318,13 @@ def clear_cache():
 
 def fetch_url(url, max_chars=MAX_TEXT_CHARS):
     """Fetch one public URL and return a structured result (never raises)."""
-    cached = _cache_get(url)
+    cached = _cache_get(url, max_chars)
     if cached is not None:
         return cached
 
     result = {"ok": False, "url": url}
     response = None
     try:
-        _validate_url(url)
         request = urllib.request.Request(
             url,
             headers={
@@ -264,28 +346,47 @@ def fetch_url(url, max_chars=MAX_TEXT_CHARS):
 
         headers = getattr(response, "headers", None)
         content_type = ""
+        content_encoding = ""
         if headers is not None:
             try:
                 content_type = headers.get("Content-Type", "") or ""
+                content_encoding = headers.get("Content-Encoding", "") or ""
             except Exception:
                 content_type = ""
         mime = content_type.split(";", 1)[0].strip().lower()
         if mime and not any(mime.startswith(allowed) for allowed in ALLOWED_CONTENT_TYPES):
             raise ValueError(f"unsupported content type: {mime}")
 
-        raw = response.read(MAX_BYTES + 1)
-        truncated = isinstance(raw, (bytes, bytearray)) and len(raw) > MAX_BYTES
-        if truncated:
+        deadline = getattr(response, "_luffy_deadline", time.monotonic() + FETCH_TIMEOUT)
+        chunks = []
+        total = 0
+        truncated = False
+        while total <= MAX_BYTES:
+            if time.monotonic() >= deadline:
+                truncated = True
+                break
+            chunk = response.read(min(16384, MAX_BYTES + 1 - total))
+            if not chunk:
+                break
+            if not isinstance(chunk, (bytes, bytearray)):
+                chunk = str(chunk).encode("utf-8", errors="replace")
+            chunks.append(bytes(chunk))
+            total += len(chunk)
+        raw = b"".join(chunks)
+        if len(raw) > MAX_BYTES:
             raw = raw[:MAX_BYTES]
-        if not isinstance(raw, (bytes, bytearray)):
-            raw = str(raw).encode("utf-8", errors="replace")
-        body = _decode_bytes(bytes(raw), content_type)
+            truncated = True
+        if content_encoding:
+            raw, decomp_trunc = _decompress_body(raw, content_encoding)
+            truncated = truncated or decomp_trunc
+        body = _decode_bytes(raw, content_type)
 
-        final_url = url
-        try:
-            final_url = response.geturl() or url
-        except Exception:
-            pass
+        final_url = getattr(response, "_luffy_final_url", None) or url
+        if final_url == url:
+            try:
+                final_url = response.geturl() or url
+            except Exception:
+                pass
 
         title = ""
         description = ""
@@ -321,12 +422,19 @@ def fetch_url(url, max_chars=MAX_TEXT_CHARS):
         result = {"ok": False, "url": url, "error": str(exc)[:200]}
     finally:
         if response is not None:
+            conn = getattr(response, "_luffy_conn", None)
             try:
                 response.close()
             except Exception:
                 pass
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
 
-    _cache_put(url, result)
+    if result.get("ok"):
+        _cache_put(url, max_chars, result)
     return result
 
 

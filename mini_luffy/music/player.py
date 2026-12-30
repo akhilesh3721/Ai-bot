@@ -10,7 +10,6 @@ from .settings import (
     DEFAULT_VC_STATUS_PLAYING,
     EMPTY_VC_AUTOPLAY_TIMEOUT,
     MUSIC_IDLE_TIMEOUT,
-    STALE_IDLE_RECONNECT_SECONDS,
     autoplay_enabled,
     empty_vc_tasks,
     guild_effect,
@@ -59,7 +58,7 @@ class LuffyPlayer(wavelink.Player):
             return
         new_sid = data.get("session_id")
         new_cid = str(channel_id)
-        if (new_sid != prev_sid or new_cid != prev_cid) and _has_voice_credentials(self):
+        if (new_sid != prev_sid or new_cid != prev_cid) and _has_complete_voice_credentials(self):
             dispatch = getattr(self, "_dispatch_voice_update", None)
             if callable(dispatch):
                 await dispatch()
@@ -143,20 +142,23 @@ async def play_previous(player):
     async def _under_lock(fn):
         lock = getattr(player, "queue_lock", None)
         if lock is None:
-            fn()
-            return
+            return fn()
         async with lock:
-            fn()
+            return fn()
 
-    await _under_lock(_apply)
     has_current = current is not None and (
         getattr(player, "playing", False) or getattr(player, "paused", False)
     )
+
+    def _apply_and_pop():
+        _apply()
+        return None if has_current else queue.get()
+
+    first = await _under_lock(_apply_and_pop)
     try:
         if has_current:
             await player.skip()
         else:
-            first = queue.get()
             await player.play(first)
     except Exception as e:
         await _under_lock(_rollback)
@@ -448,6 +450,18 @@ def _get_reconnect_lock(guild_id: int | None) -> asyncio.Lock:
     return lock
 
 
+def _has_complete_voice_credentials(player) -> bool:
+    """Return True strictly when session_id/sessionId, endpoint, and token are all present."""
+    vs = getattr(player, "_voice_state", None)
+    if not isinstance(vs, dict):
+        return False
+    voice = vs.get("voice")
+    if not isinstance(voice, dict) or not voice:
+        return False
+    sid = voice.get("session_id") or voice.get("sessionId")
+    return bool(sid and voice.get("endpoint") and voice.get("token"))
+
+
 def _has_voice_credentials(player) -> bool:
     vs = getattr(player, "_voice_state", None)
     if not isinstance(vs, dict):
@@ -455,8 +469,7 @@ def _has_voice_credentials(player) -> bool:
     voice = vs.get("voice")
     if not isinstance(voice, dict) or not voice:
         return True
-    sid = voice.get("session_id") or voice.get("sessionId")
-    return bool(sid and voice.get("endpoint") and voice.get("token"))
+    return _has_complete_voice_credentials(player)
 
 
 async def _wait_for_voice_ready(player, *, timeout: float = 3.0):
@@ -989,8 +1002,8 @@ SEARCH_TIMEOUT = 8  # seconds per source; public Lavalink nodes shouldn't stall 
 
 async def _search_source(query: str, source: str | None = None, *, node=None):
     """Returns (results, had_error) so callers can penalize failing nodes without penalizing
-    healthy nodes that simply returned zero matches for an obscure query."""
-    from .node import record_node_failure, record_node_success
+    healthy nodes that simply returned zero matches or have a single broken plugin (e.g. scsearch)."""
+    from .node import record_node_failure, record_node_source_failure, record_node_success
 
     t0 = time.monotonic()
     try:
@@ -1000,12 +1013,19 @@ async def _search_source(query: str, source: str | None = None, *, node=None):
     except asyncio.TimeoutError:
         nid = getattr(node, "identifier", "default")
         print(f"[Music] Search timed out ({source or 'youtube'} @ {nid}) for: {query}")
-        record_node_failure(node, "search timeout", cooldown=30.0)
+        if source == "scsearch":
+            record_node_source_failure(node, "scsearch", "timeout", cooldown=180.0)
+        else:
+            record_node_failure(node, "search timeout", cooldown=30.0)
         return None, True
     except Exception as e:
         nid = getattr(node, "identifier", "default")
         print(f"[Music] Search failed ({source or 'youtube'} @ {nid}): {e}")
-        record_node_failure(node, f"search: {e}", cooldown=30.0)
+        # Do NOT cool down an entire healthy node just because SoundCloud lookup failed on it.
+        if source == "scsearch":
+            record_node_source_failure(node, "scsearch", str(e), cooldown=300.0)
+        else:
+            record_node_failure(node, f"search: {e}", cooldown=30.0)
         return None, True
 
 
@@ -1037,22 +1057,28 @@ def _pick_search_result(results):
 async def search_track(query: str, *, preferred_node=None, source_only: str | None = None):
     """Search for one track/playlist across ranked healthy Lavalink nodes.
     Direct links try each node in order. Text queries search YouTube and SoundCloud in parallel
-    per node, prefer YouTube when it answers, cancel the loser, and fall back to the next node
-    on errors/timeouts or empty results."""
+    per node (skipping cooled-down sources like broken scsearch), prefer YouTube when it answers,
+    cancel the loser, and fall back to the next node on errors/timeouts or empty results."""
+    from .node import is_node_source_cooled_down
+
     is_direct_link = query.strip().lower().startswith(("http://", "https://"))
     candidates = _search_node_candidates(preferred_node)
     sc_backup = None
 
     for node in candidates:
         if is_direct_link or source_only:
-            results, _had_err = await _search_source(query, source=None if is_direct_link else source_only, node=node)
+            src = None if is_direct_link else source_only
+            if src == "scsearch" and is_node_source_cooled_down(node, "scsearch") and node is not candidates[-1]:
+                continue
+            results, _had_err = await _search_source(query, source=src, node=node)
             picked = _pick_search_result(results)
             if picked is not None:
                 return picked
             continue
 
+        use_sc = not is_node_source_cooled_down(node, "scsearch")
         yt_task = asyncio.create_task(_search_source(query, None, node=node))
-        sc_task = asyncio.create_task(_search_source(query, "scsearch", node=node))
+        sc_task = asyncio.create_task(_search_source(query, "scsearch", node=node)) if use_sc else None
         yt_res, yt_err = None, False
         sc_res, sc_err = None, False
         try:
@@ -1060,24 +1086,25 @@ async def search_track(query: str, *, preferred_node=None, source_only: str | No
             picked_yt = _pick_search_result(yt_res)
             if picked_yt is not None:
                 return picked_yt
-            sc_res, sc_err = await sc_task
-            picked_sc = _pick_search_result(sc_res)
-            if picked_sc is not None:
-                if not yt_err:
-                    return picked_sc
-                if sc_backup is None:
-                    sc_backup = picked_sc
+            if sc_task is not None:
+                sc_res, sc_err = await sc_task
+                picked_sc = _pick_search_result(sc_res)
+                if picked_sc is not None:
+                    if not yt_err:
+                        return picked_sc
+                    if sc_backup is None:
+                        sc_backup = picked_sc
         finally:
             for task in (yt_task, sc_task):
-                if not task.done():
+                if task is not None and not task.done():
                     task.cancel()
             for task in (yt_task, sc_task):
-                try:
-                    await task
-                except (asyncio.CancelledError, Exception):
-                    pass
+                if task is not None:
+                    try:
+                        await task
+                    except (asyncio.CancelledError, Exception):
+                        pass
 
-        # If this node returned cleanly with nothing on either source, keep trying backups.
         if sc_backup is not None and not sc_err:
             continue
     return sc_backup
@@ -1086,6 +1113,8 @@ async def search_track(query: str, *, preferred_node=None, source_only: str | No
 async def search_tracks(query: str, limit: int = 10, *, preferred_node=None):
     """Returns a de-duplicated list of individual tracks (YouTube first, topped up from SoundCloud),
     falling back to alternate healthy Lavalink nodes when needed. Never raises."""
+    from .node import is_node_source_cooled_down
+
     query = (query or "").strip()
     limit = max(1, int(limit or 10))
     if not query:
@@ -1104,7 +1133,7 @@ async def search_tracks(query: str, limit: int = 10, *, preferred_node=None):
     for node in _search_node_candidates(preferred_node):
         yt = await _one(node)
         found = yt[:limit]
-        if len(found) < 5:
+        if len(found) < 5 and not is_node_source_cooled_down(node, "scsearch"):
             seen_keys = {
                 (str(getattr(t, "title", "")).lower().strip(), (getattr(t, "length", 0) or 0) // 5000)
                 for t in found

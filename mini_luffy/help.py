@@ -29,12 +29,12 @@ HELP_CATEGORIES = {
             ("summarize [count]", "Summarize the last N messages (default 20)"),
             ("ask-deep <question>", "Deep web research with Kimi K3.1 Pro"),
             ("remindme <10m|2h|30s|1d> <text>", "Timed reminder"),
-            ("container [#channel] [Header | Body] (,card)", "Interactive Components V2 container builder (all features)"),
+            ("container [#channel] [Header | Body] (,card, ,v2embed)", "Interactive Components V2 container builder (all features)"),
             ("8ball <question>", "Ask the mystical magic 8-ball"),
             ("roast [@user]", "Playful roast card"),
             ("mode [cook|chill|normal]", "View or switch the AI personality mode"),
             ("ship @user1 [@user2]", "Love compatibility meter card"),
-            ("tictactoe @user", "Challenge someone to Tic-Tac-Toe with rematch"),
+            ("tictactoe @user (,ttt)", "Challenge someone to Tic-Tac-Toe with rematch"),
             ("guessthesong (,gts)", "Music minigame — guess the song from a clip"),
             ("guessthesongleaderboard (,gtslb)", "Top scorers for Guess the Song"),
         ],
@@ -52,24 +52,24 @@ HELP_CATEGORIES = {
                 ("search <query> (,s)", "Pick song(s) from a numbered preview + dropdown"),
                 ("skip", "Skip the current song"),
                 ("pause / resume", "Pause or resume playback"),
-                ("stop", "Stop playback and clear the queue"),
+                ("stop (,clearqueue)", "Stop playback and clear the queue"),
                 ("seek <sec|mm:ss>", "Jump to a timestamp"),
             ]),
             (f"{EMOJI['settings']} Queue & Live Card", [
                 ("queue [page] (,q)", "Interactive queue dashboard with ETAs"),
                 ("nowplaying (,np)", "Show the Studio Glass Now Playing card"),
-                ("lyrics [artist - song] (,ly)", "Live-synced lyrics + Manglish/Tanglish/Hinglish toggle"),
+                ("lyrics [artist - song] (,ly, ,lyric)", "Live-synced lyrics + Manglish/Tanglish/Hinglish toggle"),
                 ("loop", "Cycle Loop: Off → Track → Queue"),
                 ("shuffle", "Shuffle the upcoming queue"),
                 ("volume [0-100]", "Visual volume bar or set level"),
             ]),
             (f"{EMOJI['radio']} Session & Radio", [
-                ("session [artist] (,vibe, ,mix)", "Interactive curator: artist, language, genre, era, FX & QoL"),
+                ("session [artist] (,vibe, ,mix, ,dj)", "Interactive curator: artist, language, genre, era, FX & QoL"),
                 ("ambience [preset]", "Interactive soundscape picker (rain, fire, cafe, study...)"),
-                ("247", "Toggle 24/7 mode (stay in voice; autoplay pauses after 10m alone)"),
+                ("247 (,24/7)", "Toggle 24/7 mode (stay in voice; autoplay pauses after 10m alone)"),
                 ("autoplay", "Toggle auto-continuing with similar tracks"),
-                ("vcstatus [playing|idle|on|off|reset] [template]", "Customize voice chat status with emojis & variables"),
-                ("leave (,dc)", "Disconnect from voice"),
+                ("vcstatus [playing|idle|on|off|reset] [template] (,voicestatus, ,vcs)", "Customize voice chat status with emojis & variables"),
+                ("leave (,dc, ,disconnect)", "Disconnect from voice"),
             ]),
         ],
     },
@@ -85,7 +85,7 @@ HELP_CATEGORIES = {
             ("playlist delete <name>", "Delete a playlist"),
             ("playlist rename <old> <new>", "Rename a playlist"),
             ("playlist add <name> <song>", "Add a song to a playlist"),
-            ("playlist remove <name> <position>", "Remove a song from a playlist"),
+            ("playlist remove <name> <position>", "Remove a track from a playlist"),
             ("playlist play <name>", "Queue an entire playlist"),
         ],
     },
@@ -98,9 +98,9 @@ HELP_CATEGORIES = {
         "groups": [
             (f"{EMOJI['warn_anim']} Discipline", [
                 ("timeout @user <10m|2h|1d> [reason] (,mute)", "Timeout a member"),
-                ("unmute @user [reason]", "Remove a timeout"),
+                ("unmute @user [reason] (,untimeout)", "Remove a timeout"),
                 ("warn @user [reason]", "Warn a member"),
-                ("note @user <text>", "Log a mod note (no action taken)"),
+                ("note @user <text>", "Log a mod note (visible in cases & mod-log)"),
                 ("kick @user [reason]", "Kick a member"),
                 ("ban @user [reason]", "Ban a user (works even if they left)"),
                 ("unban <user id> [reason]", "Unban a user"),
@@ -114,8 +114,8 @@ HELP_CATEGORIES = {
                 ("reason <id> <text> (,editcase)", "Edit a case's reason"),
                 ("unwarn <id> [reason]", "Remove one warning (kept struck through)"),
                 ("clearwarns @user [reason]", "Clear all active warnings"),
-                ("deletecase <id>", "Manage Server — delete a case entry"),
-                ("modlog #channel", "Manage Server — auto-post cases there"),
+                ("deletecase <id> (,delcase)", "Manage Server — delete a case entry"),
+                ("modlog [#channel|clear]", "Manage Server — view, set, or clear mod-log channel"),
             ]),
             (f"{EMOJI['settings']} Channel Tools", [
                 ("purge <1-100> (,clear)", "Bulk-delete messages"),
@@ -132,7 +132,6 @@ HELP_CATEGORIES = {
         "color": discord.Color.dark_gold(),
         "commands": [
             ("aicode [uses]", "Generate an AI unlock code in a private channel"),
-            ("unlockai", "Unlock AI on the current server without a code"),
             ("lockai [server_id]", "Lock AI again on this or another server"),
             ("ailist", "List unlocked servers and unused codes"),
             ("revokecodes", "Delete every unused unlock code"),
@@ -152,7 +151,7 @@ HELP_CATEGORIES = {
 def _apply_prefix(text, prefix):
     if not text or prefix == ",":
         return text
-    return re.sub(r"(?<![A-Za-z0-9]),([A-Za-z0-9_-]+)", lambda m: f"{prefix}{m.group(1)}", text)
+    return re.sub(r"(?<![A-Za-z0-9]),([A-Za-z0-9_/-]+)", lambda m: f"{prefix}{m.group(1)}", text)
 
 
 def _iter_all_commands():
@@ -195,7 +194,7 @@ def find_command_help(query, include_owner=False):
         if key == "owner" and not include_owner:
             continue
         names = _command_names(cmd)
-        aliases = [a.lower() for a in re.findall(r",(\w+)", cmd)]
+        aliases = [a.lower() for a in re.findall(r",([A-Za-z0-9_/-]+)", cmd)]
         if query in names or query in aliases:
             return key, cmd, desc
     return None
@@ -300,20 +299,39 @@ def build_help_category_embed(key, prefix=DEFAULT_PREFIX):
     return embed
 
 
-def build_command_detail_embed(key, cmd, desc, prefix=DEFAULT_PREFIX):
+def _has_slash_command(name: str) -> bool:
+    tree = getattr(bot, "tree", None)
+    if tree is None or not name:
+        return False
+    root = name.split()[0]
+    try:
+        return tree.get_command(root) is not None
+    except Exception:
+        return False
+
+
+def build_command_detail_embed(key, cmd, desc, prefix=DEFAULT_PREFIX, query=None):
     data = HELP_CATEGORIES[key]
     names = _chip_names(cmd)
-    aliases = re.findall(r",(\w+)", cmd)
+    q_clean = query.strip().lstrip(",!/.").lower().split()[0] if query and query.strip() else ""
+    display_name = names[0] if names else cmd
+    if q_clean:
+        for n in names:
+            if n.lower() == q_clean:
+                display_name = n
+                break
+    aliases = re.findall(r",([A-Za-z0-9_/-]+)", cmd)
     usage_raw = _apply_prefix(cmd.split(" (,")[0], prefix)
+    slash_text = f"`/{display_name}`" if _has_slash_command(display_name) else "Text only"
     embed = discord.Embed(
         description=_apply_prefix(desc, prefix),
         color=data.get("color", ACCENT_BRAND),
     )
-    embed.set_author(name=f"{data['emoji']} {prefix}{names[0] if names else cmd}  •  {data['label']}")
+    embed.set_author(name=f"{data['emoji']} {prefix}{display_name}  •  {data['label']}")
     embed.add_field(name="Usage", value=f"`{prefix}{usage_raw}`", inline=False)
     if aliases:
         embed.add_field(name="Aliases", value="  ".join(f"`{prefix}{a}`" for a in aliases), inline=True)
-    embed.add_field(name="Slash", value=f"`/{names[0]}`" if names else "`—`", inline=True)
+    embed.add_field(name="Slash", value=slash_text, inline=True)
     embed.set_footer(text=f"Category: {data['label']}  •  <> required, [] optional")
     return embed
 
@@ -371,7 +389,7 @@ async def help(ctx, *, query: str = None):
         found = find_command_help(query, include_owner=is_owner)
         if found:
             key, cmd, desc = found
-            await ctx.send(embed=build_command_detail_embed(key, cmd, desc, prefix))
+            await ctx.send(embed=build_command_detail_embed(key, cmd, desc, prefix, query=query))
             return
         await ctx.send(f"{EMOJI['cross']} No command matching `{str(query)[:100]}`. Run `{prefix}help` to browse everything.")
         return

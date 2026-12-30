@@ -1,5 +1,6 @@
 import aiohttp
 import asyncio
+import discord
 import json
 import random
 import re
@@ -51,14 +52,20 @@ def classify_smart_reaction(content):
         ).strip()
         raw = re.sub(r"^```(json)?|```$", "", raw, flags=re.I).strip()
         data = json.loads(raw)
-        return data.get("emoji"), data.get("gif")
+        if not isinstance(data, dict):
+            return None, None
+        emoji = data.get("emoji")
+        gif = data.get("gif")
+        emoji = emoji.strip() if isinstance(emoji, str) and emoji.strip() else None
+        gif = gif.strip() if isinstance(gif, str) and gif.strip() else None
+        return emoji, gif
     except Exception as e:
         print(f"Smart react classify failed: {e}")
         return None, None
 
 REACT_CHANCE = 0.6       # don't react to literally every match - keeps it feeling natural
 GIF_COOLDOWN_SECONDS = 25  # per-channel, so gifs don't spam
-last_gif_time = {}  # channel_id -> timestamp
+last_gif_time = {}  # channel_id -> monotonic timestamp
 
 # (name, regex, possible emojis, gif search query or None, chance to send a gif when matched)
 SITUATIONS = [
@@ -88,13 +95,18 @@ SITUATIONS = [
 
 KLIPY_CUSTOMER_ID = "mini-luffy-bot"  # static id is fine for a single-bot app, not per-user
 
+
+def _valid_http_url(url):
+    return url if isinstance(url, str) and url.lower().startswith(("http://", "https://")) else None
+
+
 async def fetch_gif(query):
     """Fetch a random gif URL from Klipy for a search query. Returns None if unavailable."""
-    if not KLIPY_API_KEY:
+    if not KLIPY_API_KEY or not isinstance(query, str) or not query.strip():
         return None
     url = f"https://api.klipy.com/api/v1/{KLIPY_API_KEY}/gifs/search"
     params = {
-        "q": query,
+        "q": query.strip()[:80],
         "customer_id": KLIPY_CUSTOMER_ID,
         "per_page": 12,
         "page": 1,
@@ -107,34 +119,46 @@ async def fetch_gif(query):
                     print(f"Klipy HTTP {resp.status}: {await resp.text()}")
                     return None
                 data = await resp.json()
-                items = ((data.get("data") or {}).get("data")) or []
-                if not items:
+                if not isinstance(data, dict):
                     return None
-                item = random.choice(items)
+                inner = data.get("data")
+                items = inner.get("data") if isinstance(inner, dict) else None
+                if not isinstance(items, list) or not items:
+                    return None
+                item = random.choice([i for i in items if isinstance(i, dict)] or [{}])
                 files = item.get("file") or item.get("files") or {}
+                if not isinstance(files, dict):
+                    return None
                 # Klipy's exact response shape isn't fully documented publicly - try
                 # a few plausible layouts (quality-tiered vs flat) before giving up.
                 for key in ("md", "hd", "sm"):
                     tier = files.get(key)
                     if isinstance(tier, dict):
                         gif = tier.get("gif") or tier
-                        if isinstance(gif, dict) and gif.get("url"):
-                            return gif["url"]
+                        if isinstance(gif, dict):
+                            found = _valid_http_url(gif.get("url"))
+                            if found:
+                                return found
                 gif = files.get("gif")
-                if isinstance(gif, dict) and gif.get("url"):
-                    return gif["url"]
-                if isinstance(gif, str):
-                    return gif
+                if isinstance(gif, dict):
+                    found = _valid_http_url(gif.get("url"))
+                    if found:
+                        return found
+                found = _valid_http_url(gif)
+                if found:
+                    return found
                 print(f"Klipy response shape unrecognized: {item}")
                 return None
     except Exception as e:
         print(f"Klipy fetch failed: {e}")
         return None
 
+
 async def handle_situational_reactions(message):
     if not TOGGLES["reactions"]["enabled"] or not message.content:
         return
     content = message.content
+    cid = message.channel.id
     for name, pattern, emojis, gif_query, gif_chance in SITUATIONS:
         if not pattern.search(content):
             continue
@@ -144,15 +168,19 @@ async def handle_situational_reactions(message):
             except Exception as e:
                 print(f"Reaction failed ({name}): {e}")
         if gif_query and gif_chance > 0:
-            now = time.time()
-            if now - last_gif_time.get(message.channel.id, 0) > GIF_COOLDOWN_SECONDS:
+            now = time.monotonic()
+            prev = last_gif_time.get(cid, -GIF_COOLDOWN_SECONDS - 1)
+            if now - prev > GIF_COOLDOWN_SECONDS:
                 if random.random() <= gif_chance:
+                    last_gif_time[cid] = now
                     gif_url = await fetch_gif(gif_query)
-                    if gif_url:
-                        last_gif_time[message.channel.id] = now
+                    if not gif_url:
+                        if last_gif_time.get(cid) == now:
+                            last_gif_time[cid] = prev
+                    else:
                         try:
                             with plain_messages():
-                                await message.channel.send(gif_url)
+                                await message.channel.send(gif_url, allowed_mentions=discord.AllowedMentions.none())
                         except Exception as e:
                             print(f"GIF send failed ({name}): {e}")
         return  # only act on the first matched situation per message
@@ -160,10 +188,11 @@ async def handle_situational_reactions(message):
     # Nothing in the keyword table matched - optionally fall back to a small LLM
     # classification call, gated by chance + cooldown so it stays cheap.
     if TOGGLES["smart_react"]["enabled"] and ai_allowed(message):
-        now = time.time()
-        if now - last_smart_react_time.get(message.channel.id, 0) > SMART_REACT_COOLDOWN_SECONDS:
+        now = time.monotonic()
+        prev_sr = last_smart_react_time.get(cid, -SMART_REACT_COOLDOWN_SECONDS - 1)
+        if now - prev_sr > SMART_REACT_COOLDOWN_SECONDS:
             if random.random() <= SMART_REACT_CHANCE:
-                last_smart_react_time[message.channel.id] = now
+                last_smart_react_time[cid] = now
                 emoji, gif_query = await asyncio.to_thread(classify_smart_reaction, content)
                 if emoji:
                     try:
@@ -171,14 +200,18 @@ async def handle_situational_reactions(message):
                     except Exception as e:
                         print(f"Smart reaction failed: {e}")
                 if gif_query:
-                    gif_now = time.time()
-                    if gif_now - last_gif_time.get(message.channel.id, 0) > GIF_COOLDOWN_SECONDS:
+                    gif_now = time.monotonic()
+                    prev_gif = last_gif_time.get(cid, -GIF_COOLDOWN_SECONDS - 1)
+                    if gif_now - prev_gif > GIF_COOLDOWN_SECONDS:
+                        last_gif_time[cid] = gif_now
                         gif_url = await fetch_gif(gif_query)
-                        if gif_url:
-                            last_gif_time[message.channel.id] = gif_now
+                        if not gif_url:
+                            if last_gif_time.get(cid) == gif_now:
+                                last_gif_time[cid] = prev_gif
+                        else:
                             try:
                                 with plain_messages():
-                                    await message.channel.send(gif_url)
+                                    await message.channel.send(gif_url, allowed_mentions=discord.AllowedMentions.none())
                             except Exception as e:
                                 print(f"Smart react GIF send failed: {e}")
 

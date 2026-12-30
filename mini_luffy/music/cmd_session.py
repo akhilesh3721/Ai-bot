@@ -35,6 +35,7 @@ from .settings import (
     guild_effect,
     guild_pitch,
     guild_speed,
+    has_dj_permission,
     save_music_settings,
 )
 
@@ -210,12 +211,12 @@ def _dedupe_key(track) -> tuple[str, int]:
     return title, length // 5000
 
 
-async def _curate_tracks(state: dict) -> list:
+async def _curate_tracks(state: dict, preferred_node=None) -> list:
     target = int(state.get("size", 10) or 10)
     queries = _build_queries(state)
     per_query = max(8, min(20, target + 4))
     buckets = await asyncio.gather(
-        *(search_tracks(q, limit=per_query) for q in queries),
+        *(search_tracks(q, limit=per_query, preferred_node=preferred_node) for q in queries),
         return_exceptions=True,
     )
 
@@ -268,116 +269,181 @@ def _session_summary(state: dict) -> str:
     )
 
 
-async def _launch_session(interaction: discord.Interaction, state: dict, view: "SessionView"):
-    await interaction.response.defer()
-
-    async def notify(text: str):
-        try:
-            await interaction.followup.send(text, ephemeral=True)
-        except Exception:
-            pass
-
-    player = await ensure_voice(interaction, notify=notify)
-    if player is None:
+async def _launch_session(interaction: discord.Interaction, state: dict, view: "SessionView", *, update_state_on_success: bool = False):
+    if getattr(view, "_launching", False):
+        await interaction.response.send_message(f"{EMOJI['clock']} Already building your session…", ephemeral=True)
         return
-
-    tracks = await _curate_tracks(state)
-    if not tracks:
-        await notify(f"{EMOJI['cross']} Couldn't find tracks matching that session vibe. Try broader filters!")
-        return
-
-    guild = interaction.guild
-    gid = guild.id
-    user_name = interaction.user.display_name
-    for t in tracks:
-        t.extras = {"requester": f"{user_name} (session)"}
-
-    # Apply Autoplay preference
-    want_autoplay = bool(state.get("autoplay", True))
-    player.autoplay = wavelink.AutoPlayMode.enabled if want_autoplay else wavelink.AutoPlayMode.partial
-    autoplay_enabled[gid] = want_autoplay
-
-    # Apply Audio FX preference
-    want_fx = state.get("fx")
-    if want_fx != guild_effect.get(gid):
-        guild_effect[gid] = want_fx
-        if want_fx is None:
-            guild_speed[gid] = 1.0
-            guild_pitch[gid] = 0.0
-        try:
-            await apply_filters(player)
-        except Exception as e:
-            print(f"[Session] apply_filters failed: {e!r}")
-
-    replace = bool(state.get("replace", True))
-    started = False
-    first = None
-    saved_items, saved_mode = [], None
+    view._launching = True
     try:
-        async with player.queue_lock:
-            saved_items = list(player.queue)
-            saved_mode = player.queue.mode
-            if replace:
-                player.queue.reset()
-            for t in tracks:
-                await player.queue.put_wait(t)
-            if not replace and fairplay_enabled[gid]:
-                apply_fairplay_order(player)
+        await interaction.response.defer()
 
-            should_start_now = replace or (not player.playing and not player.paused)
-            if should_start_now:
-                first = player.queue.get()
-        if first is not None:
-            player, _ = await safe_start_playback(
-                player,
-                first,
-                guild=guild,
-                channel=getattr(player, "channel", None) or getattr(getattr(interaction.user, "voice", None), "channel", None),
-                home=interaction.channel,
-            )
-            started = True
-        save_music_settings()
-    except Exception as e:
+        async def notify(text: str):
+            try:
+                await interaction.followup.send(text, ephemeral=True)
+            except Exception:
+                pass
+
+        guild = interaction.guild
+        gid = guild.id
+        replace = bool(state.get("replace", True))
+        want_autoplay = bool(state.get("autoplay", True))
+        want_fx = state.get("fx")
+        existing_player = getattr(guild, "voice_client", None)
+        is_active = existing_player is not None and bool(
+            getattr(existing_player, "playing", False)
+            or getattr(existing_player, "paused", False)
+            or getattr(existing_player, "current", None)
+        )
+        changing_settings = (
+            (want_autoplay != bool(autoplay_enabled.get(gid)))
+            or (want_fx != guild_effect.get(gid))
+        )
+        if (replace and is_active) or changing_settings:
+            if not has_dj_permission(interaction.user):
+                await notify(f"{EMOJI['cross']} You need the DJ role (or Manage Server) to replace an active queue or change autoplay/FX.")
+                return
+
+        player = await ensure_voice(interaction, notify=notify)
+        if player is None:
+            return
+
+        tracks = await _curate_tracks(state, preferred_node=getattr(player, "node", None))
+        if not tracks:
+            await notify(f"{EMOJI['cross']} Couldn't find tracks matching that session vibe. Try broader filters!")
+            return
+
+        user_name = interaction.user.display_name
+        for t in tracks:
+            t.extras = {"requester": f"{user_name} (session)"}
+
+        prev_autoplay_mode = getattr(player, "autoplay", None)
+        prev_autoplay_flag = autoplay_enabled.get(gid)
+        prev_effect = guild_effect.get(gid)
+        prev_speed = guild_speed.get(gid)
+        prev_pitch = guild_pitch.get(gid)
+        fx_changed = want_fx != prev_effect
+
+        def _restore_settings(target_player):
+            if prev_autoplay_mode is not None and target_player is not None:
+                target_player.autoplay = prev_autoplay_mode
+            if prev_autoplay_flag is None:
+                autoplay_enabled.pop(gid, None)
+            else:
+                autoplay_enabled[gid] = prev_autoplay_flag
+            guild_effect[gid] = prev_effect
+            if prev_speed is None:
+                guild_speed.pop(gid, None)
+            else:
+                guild_speed[gid] = prev_speed
+            if prev_pitch is None:
+                guild_pitch.pop(gid, None)
+            else:
+                guild_pitch[gid] = prev_pitch
+
+        player.autoplay = wavelink.AutoPlayMode.enabled if want_autoplay else wavelink.AutoPlayMode.partial
+        autoplay_enabled[gid] = want_autoplay
+
+        if fx_changed:
+            guild_effect[gid] = want_fx
+            if want_fx is None:
+                guild_speed[gid] = 1.0
+                guild_pitch[gid] = 0.0
+            try:
+                await apply_filters(player)
+            except Exception as e:
+                guild_effect[gid] = prev_effect
+                if prev_speed is None:
+                    guild_speed.pop(gid, None)
+                else:
+                    guild_speed[gid] = prev_speed
+                if prev_pitch is None:
+                    guild_pitch.pop(gid, None)
+                else:
+                    guild_pitch[gid] = prev_pitch
+                print(f"[Session] apply_filters failed: {e!r}")
+
+        started = False
+        first = None
+        saved_items, saved_mode = [], None
         try:
             async with player.queue_lock:
-                player.queue.clear()
-                for queued in saved_items:
-                    player.queue.put(queued)
-                if saved_mode is not None:
-                    player.queue.mode = saved_mode
-        except Exception:
-            pass
-        print(f"[Session] launch failed: {e!r}")
-        await notify(f"{EMOJI['cross']} Couldn't start session: {e}")
-        return
+                saved_items = list(player.queue)
+                saved_mode = player.queue.mode
+                if replace:
+                    player.queue.reset()
+                for t in tracks:
+                    await player.queue.put_wait(t)
+                if not replace and fairplay_enabled[gid]:
+                    apply_fairplay_order(player)
 
-    total_ms = sum(int(getattr(t, "length", 0) or 0) for t in tracks if not getattr(t, "is_stream", False))
-    preview_lines = [
-        f"`{i + 1:02d}`  {str(getattr(t, 'title', 'Unknown'))[:52]}  —  `{format_duration(getattr(t, 'length', 0) or 0)}`"
-        for i, t in enumerate(tracks[:6])
-    ]
-    if len(tracks) > 6:
-        preview_lines.append(f"-# +{len(tracks) - 6} more queued in this session")
+                should_start_now = replace or (not player.playing and not player.paused)
+                if should_start_now:
+                    first = player.queue.get()
+            if first is not None:
+                player, _ = await safe_start_playback(
+                    player,
+                    first,
+                    guild=guild,
+                    channel=getattr(player, "channel", None) or getattr(getattr(interaction.user, "voice", None), "channel", None),
+                    home=interaction.channel,
+                )
+                started = True
+            save_music_settings()
+        except Exception as e:
+            live_player = getattr(guild, "voice_client", None) or player
+            try:
+                async with live_player.queue_lock:
+                    live_player.queue.clear()
+                    for queued in saved_items:
+                        live_player.queue.put(queued)
+                    if saved_mode is not None:
+                        live_player.queue.mode = saved_mode
+            except Exception:
+                pass
+            _restore_settings(live_player)
+            if fx_changed:
+                try:
+                    await apply_filters(live_player)
+                except Exception:
+                    pass
+            print(f"[Session] launch failed: {e!r}")
+            await notify(f"{EMOJI['cross']} Couldn't start session: {e}")
+            return
 
-    done_view = discord.ui.LayoutView(timeout=None)
-    dc = discord.ui.Container(accent_colour=None)
-    dc.add_item(discord.ui.TextDisplay(f"**{EMOJI['musicplayer']} Session Started  •  {len(tracks)} tracks**"))
-    dc.add_item(_make_separator(visible=True, large=False))
-    dc.add_item(
-        discord.ui.TextDisplay(
-            f"{_session_summary(state)}\n\n"
-            f"**{'Now Playing + Queue' if started else 'Added to Queue'}**  •  `{format_duration(total_ms)}` total\n"
-            + "\n".join(preview_lines)
+        if update_state_on_success:
+            view.state = dict(state)
+
+        total_ms = sum(int(getattr(t, "length", 0) or 0) for t in tracks if not getattr(t, "is_stream", False))
+        preview_lines = []
+        for i, t in enumerate(tracks[:6]):
+            dur_ms = int(getattr(t, "length", 0) or 0)
+            dur_lbl = "Live" if getattr(t, "is_stream", False) else (format_duration(dur_ms) if dur_ms > 0 else "Unknown")
+            preview_lines.append(f"`{i + 1:02d}`  {str(getattr(t, 'title', 'Unknown'))[:52]}  —  `{dur_lbl}`")
+        if len(tracks) > 6:
+            preview_lines.append(f"-# +{len(tracks) - 6} more queued in this session")
+
+        total_lbl = f"`{format_duration(total_ms)}` total" if total_ms > 0 else "`Unknown` duration"
+        done_view = discord.ui.LayoutView(timeout=None)
+        dc = discord.ui.Container(accent_colour=None)
+        dc.add_item(discord.ui.TextDisplay(f"**{EMOJI['musicplayer']} Session Started  •  {len(tracks)} tracks**"))
+        dc.add_item(_make_separator(visible=True, large=False))
+        dc.add_item(
+            discord.ui.TextDisplay(
+                f"{_session_summary(state)}\n\n"
+                f"**{'Now Playing + Queue' if started else 'Added to Queue'}**  •  {total_lbl}\n"
+                + "\n".join(preview_lines)
+            )
         )
-    )
-    done_view.add_item(dc)
-    try:
-        await interaction.edit_original_response(view=done_view)
-    except Exception:
-        await notify(f"{EMOJI['check']} Started session with **{len(tracks)}** tracks!")
-    if not started and getattr(player, "current", None):
-        await refresh_now_playing(player)
-    view.stop()
+        done_view.add_item(dc)
+        try:
+            await interaction.edit_original_response(view=done_view)
+        except Exception:
+            await notify(f"{EMOJI['check']} Started session with **{len(tracks)}** tracks!")
+        if not started and getattr(player, "current", None):
+            await refresh_now_playing(player)
+        view.stop()
+    finally:
+        view._launching = False
 
 
 class _ArtistModal(discord.ui.Modal, title="Choose Artist(s) for Session"):
@@ -406,7 +472,19 @@ class SessionView(discord.ui.LayoutView):
         super().__init__(timeout=300)
         self.author_id = author_id
         self.state = dict(initial_state) if initial_state is not None else _default_state(author_id)
+        self.message = None
+        self._launching = False
         self.rebuild()
+
+    async def on_timeout(self):
+        for child in self.walk_children():
+            if hasattr(child, "disabled"):
+                child.disabled = True
+        if getattr(self, "message", None):
+            try:
+                await self.message.edit(view=self)
+            except Exception:
+                pass
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.author_id:
@@ -584,8 +662,7 @@ class SessionView(discord.ui.LayoutView):
                 "replace": bool(self.state.get("replace", True)),
                 "fx": self.state.get("fx"),
             }
-            self.state = pick
-            await _launch_session(inter, pick, self)
+            await _launch_session(inter, pick, self, update_state_on_success=True)
 
         async def _save(inter):
             _save_user_preset(self.author_id, self.state)
@@ -635,4 +712,4 @@ async def session_cmd(ctx, *, artist: str = None):
     if artist and artist.strip():
         state["artists"] = artist.strip()[:200]
     view = SessionView(ctx.author.id, initial_state=state)
-    await ctx.send(view=view)
+    view.message = await ctx.send(view=view)

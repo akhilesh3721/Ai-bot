@@ -7,7 +7,7 @@ from discord.ext import commands
 from ..config import EMOJI
 from ..core import bot
 from ..embeds import ACCENT_GOLD, ACCENT_MUSIC, safe_md_link
-from .cmd_play import ensure_voice
+from .cmd_play import _defer_if_slash, ensure_voice
 from .player import apply_fairplay_order, format_duration, safe_start_playback, search_track
 from .settings import fairplay_enabled, save_music_settings
 from ..store import load_json, save_json
@@ -185,6 +185,15 @@ class PlaylistPager(LuffyPanel):
         await interaction.response.defer(ephemeral=True, thinking=True)
         await _queue_playlist_tracks(interaction, self.name, self.tracks, reply_ephemeral=True)
 
+    async def on_timeout(self):
+        for child in self.controls:
+            child.disabled = True
+        if getattr(self, "message", None):
+            try:
+                await self.message.edit(view=self)
+            except Exception:
+                pass
+
 
 class PlaylistBrowserView(LuffyPanel):
     """Overview card with dropdown to inspect any personal playlist."""
@@ -218,8 +227,22 @@ class PlaylistBrowserView(LuffyPanel):
                 tracks = list(get_user_playlists(self.parent.user_id).get(chosen) or [])
                 pager = PlaylistPager(self.parent.user_id, chosen, tracks, page=1)
                 await interaction.response.send_message(view=pager, ephemeral=True)
+                try:
+                    pager.message = await interaction.original_response()
+                except Exception:
+                    pass
 
         self.add_item(_Select(self))
+
+    async def on_timeout(self):
+        for child in self.children:
+            if hasattr(child, "disabled"):
+                child.disabled = True
+        if getattr(self, "message", None):
+            try:
+                await self.message.edit(view=self)
+            except Exception:
+                pass
 
 
 async def _queue_playlist_tracks(ctx_or_inter, name, tracks, *, reply_ephemeral=False):
@@ -236,6 +259,8 @@ async def _queue_playlist_tracks(ctx_or_inter, name, tracks, *, reply_ephemeral=
     if player is None:
         return
 
+    preferred_node = getattr(player, "node", None)
+    deadline = asyncio.get_running_loop().time() + 45.0
     semaphore = asyncio.Semaphore(5)
 
     async def _load(track_entry):
@@ -243,16 +268,16 @@ async def _queue_playlist_tracks(ctx_or_inter, name, tracks, *, reply_ephemeral=
         if not isinstance(uri, str) or not uri.strip():
             return None
         async with semaphore:
+            remaining = deadline - asyncio.get_running_loop().time()
+            if remaining <= 0:
+                return None
             try:
-                result = await asyncio.wait_for(wavelink.Playable.search(uri.strip()), timeout=15)
+                track = await asyncio.wait_for(
+                    search_track(uri.strip(), preferred_node=preferred_node),
+                    timeout=min(12.0, remaining),
+                )
             except Exception:
                 return None
-        if not result or isinstance(result, wavelink.Playlist):
-            return None
-        try:
-            track = result[0] if isinstance(result, (list, tuple)) else result
-        except Exception:
-            return None
         if track is None or isinstance(track, wavelink.Playlist):
             return None
         track.extras = {"requester": user.display_name}
@@ -294,12 +319,13 @@ async def _queue_playlist_tracks(ctx_or_inter, name, tracks, *, reply_ephemeral=
         save_music_settings()
     except Exception as e:
         if added:
+            live_player = getattr(guild, "voice_client", None) or player
             try:
-                async with player.queue_lock:
-                    player.queue.clear()
+                async with live_player.queue_lock:
+                    live_player.queue.clear()
                     for queued in saved_items:
-                        player.queue.put(queued)
-                    player.queue.mode = saved_mode
+                        live_player.queue.put(queued)
+                    live_player.queue.mode = saved_mode
             except Exception:
                 pass
         print(f"[Music] playlist_play() failed: {e!r}")
@@ -326,7 +352,7 @@ async def playlist_group(ctx, *, name: str = None):
             await ctx.send(f"{EMOJI['cross']} You don't have any playlists yet. Use `,playlist create <name>`.")
             return
         view = PlaylistBrowserView(ctx.author, user_playlists)
-        await ctx.send(view=view)
+        view.message = await ctx.send(view=view)
         return
     name = name.strip()
     tracks = user_playlists.get(name)
@@ -334,7 +360,7 @@ async def playlist_group(ctx, *, name: str = None):
         await ctx.send(f"{EMOJI['cross']} You don't have a playlist named **{name[:MAX_PLAYLIST_NAME_LENGTH]}**.")
         return
     pager = PlaylistPager(ctx.author.id, name, tracks, page=1)
-    await ctx.send(view=pager)
+    pager.message = await ctx.send(view=pager)
 
 
 @playlist_group.command(name="create")
@@ -392,6 +418,7 @@ async def playlist_rename(ctx, old_name: str, *, new_name: str):
 
 @playlist_group.command(name="add")
 async def playlist_add(ctx, name: str, *, query: str):
+    await _defer_if_slash(ctx)
     name = (name or "").strip()
     if not query.strip():
         await ctx.send(f"{EMOJI['cross']} Give me a song name or URL to add.")
@@ -406,8 +433,9 @@ async def playlist_add(ctx, name: str, *, query: str):
     if len(user_playlists[name]) >= MAX_TRACKS_PER_PLAYLIST:
         await ctx.send(f"{EMOJI['cross']} That playlist is full ({MAX_TRACKS_PER_PLAYLIST} songs max).")
         return
+    preferred_node = getattr(getattr(ctx, "voice_client", None), "node", None)
     async with ctx.typing():
-        result = await search_track(query)
+        result = await search_track(query, preferred_node=preferred_node)
     if result is None or isinstance(result, wavelink.Playlist):
         await ctx.send(f"{EMOJI['cross']} Couldn't find that: {query[:200]}")
         return
@@ -453,6 +481,7 @@ async def playlist_remove(ctx, name: str, position: int):
 @playlist_group.command(name="play")
 @commands.guild_only()
 async def playlist_play(ctx, *, name: str):
+    await _defer_if_slash(ctx)
     name = (name or "").strip()
     user_playlists = get_user_playlists(ctx.author.id)
     tracks = list(user_playlists.get(name) or [])

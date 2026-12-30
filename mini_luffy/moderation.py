@@ -8,8 +8,9 @@ from .modcases import (
     MAX_REASON_LENGTH, MAX_TIMEOUT_SECONDS, MOD_PERMS, CasesPager, active_warning_count, add_case, ask_confirmation,
     build_case_detail_embed, build_case_result_embed, get_case, has_mod_permission, hierarchy_error,
     is_active_warn, member_cases, mod_cases, mod_log_channels, post_mod_log,
-    save_mod_cases, save_mod_log_channels,
+    resolve_member, save_mod_cases, save_mod_log_channels,
 )
+from .storage import get_guild_prefix
 
 
 async def _safe_edit(message, **kwargs):
@@ -29,6 +30,27 @@ def _bot_user_id():
 def _bot_permissions(ctx):
     me = getattr(ctx.guild, "me", None)
     return getattr(me, "guild_permissions", None)
+
+
+def _audit_reason(author, reason):
+    return f"By {author} ({author.id}): {reason or 'No reason provided.'}"[:512]
+
+
+def _record_case(guild_id, case_type, moderator_id, target_id, reason, duration=None):
+    try:
+        return add_case(guild_id, case_type, moderator_id, target_id, reason, duration=duration), None
+    except Exception as exc:
+        print(f"[Mod] add_case failed ({case_type}): {exc!r}")
+        return None, str(exc)
+
+
+async def _defer_if_slash(ctx):
+    inter = getattr(ctx, "interaction", None)
+    if inter is not None and not inter.response.is_done():
+        try:
+            await ctx.defer()
+        except Exception:
+            pass
 
 
 @bot.command(aliases=["mute"])
@@ -68,7 +90,7 @@ async def timeout(ctx, member: discord.Member, time_str: str, *, reason: str = N
 
     try:
         until = discord.utils.utcnow() + timedelta(seconds=seconds)
-        await member.timeout(until, reason=f"By {ctx.author} ({ctx.author.id}): {reason or 'No reason provided.'}")
+        await member.timeout(until, reason=_audit_reason(ctx.author, reason))
     except discord.Forbidden:
         await _safe_edit(confirm_msg, content=f"{EMOJI['cross']} I don't have permission to timeout that member.", embed=None, view=None)
         return
@@ -76,7 +98,10 @@ async def timeout(ctx, member: discord.Member, time_str: str, *, reason: str = N
         await _safe_edit(confirm_msg, content=f"{EMOJI['cross']} Failed to timeout: {e}", embed=None, view=None)
         return
 
-    case = add_case(ctx.guild.id, "timeout", ctx.author.id, member.id, reason, duration=time_str)
+    case, err = _record_case(ctx.guild.id, "timeout", ctx.author.id, member.id, reason, duration=time_str)
+    if case is None:
+        await _safe_edit(confirm_msg, content=f"{EMOJI['warn_anim']} Timed out {member}, but couldn't save the case ({err}).", embed=None, view=None)
+        return
     result = build_case_result_embed(case, "Timeout", ctx.author, member)
     await _safe_edit(confirm_msg, content=None, embed=result, view=None)
     await post_mod_log(ctx, case, "Timeout")
@@ -108,7 +133,7 @@ async def unmute(ctx, member: discord.Member, *, reason: str = None):
         return
 
     try:
-        await member.timeout(None, reason=f"By {ctx.author} ({ctx.author.id}): {reason or 'No reason provided.'}")
+        await member.timeout(None, reason=_audit_reason(ctx.author, reason))
     except discord.Forbidden:
         await _safe_edit(confirm_msg, content=f"{EMOJI['cross']} I don't have permission to remove that timeout.", embed=None, view=None)
         return
@@ -116,7 +141,10 @@ async def unmute(ctx, member: discord.Member, *, reason: str = None):
         await _safe_edit(confirm_msg, content=f"{EMOJI['cross']} Failed to remove timeout: {e}", embed=None, view=None)
         return
 
-    case = add_case(ctx.guild.id, "unmute", ctx.author.id, member.id, reason)
+    case, err = _record_case(ctx.guild.id, "unmute", ctx.author.id, member.id, reason)
+    if case is None:
+        await _safe_edit(confirm_msg, content=f"{EMOJI['warn_anim']} Timeout removed for {member}, but couldn't save the case ({err}).", embed=None, view=None)
+        return
     result = build_case_result_embed(case, "Timeout Removed", ctx.author, member)
     await _safe_edit(confirm_msg, content=None, embed=result, view=None)
     await post_mod_log(ctx, case, "Timeout Removed")
@@ -128,11 +156,9 @@ async def warn(ctx, member: discord.Member, *, reason: str = None):
     if not has_mod_permission(ctx.author, ["manage_messages"]):
         await ctx.send(f"{EMOJI['cross']} You need the **Manage Messages** permission to use this.")
         return
-    if member.id == ctx.author.id:
-        await ctx.send(f"{EMOJI['cross']} You can't warn yourself.")
-        return
-    if _bot_user_id() is not None and member.id == _bot_user_id():
-        await ctx.send(f"{EMOJI['cross']} Nice try.")
+    error = hierarchy_error(ctx, member, "warn", _bot_user_id())
+    if error:
+        await ctx.send(error)
         return
 
     confirmed, confirm_msg = await ask_confirmation(ctx, "Warn", member, reason=reason)
@@ -142,7 +168,10 @@ async def warn(ctx, member: discord.Member, *, reason: str = None):
         await _safe_edit(confirm_msg, content=f"{EMOJI['cross']} Cancelled.", embed=None, view=None)
         return
 
-    case = add_case(ctx.guild.id, "warn", ctx.author.id, member.id, reason)
+    case, err = _record_case(ctx.guild.id, "warn", ctx.author.id, member.id, reason)
+    if case is None:
+        await _safe_edit(confirm_msg, content=f"{EMOJI['cross']} Couldn't save warning case: {err}", embed=None, view=None)
+        return
     result = build_case_result_embed(case, "Warn", ctx.author, member)
     await _safe_edit(confirm_msg, content=None, embed=result, view=None)
     await post_mod_log(ctx, case, "Warn")
@@ -218,7 +247,9 @@ async def reason_cmd(ctx, case_id: int, *, new_reason: str):
 
 
 async def _log_unwarn(ctx, member, reason):
-    case = add_case(ctx.guild.id, "unwarn", ctx.author.id, member.id, reason)
+    case, err = _record_case(ctx.guild.id, "unwarn", ctx.author.id, member.id, reason)
+    if case is None:
+        raise RuntimeError(err or "save failed")
     await post_mod_log(ctx, case, "Warning Removed")
     return case
 
@@ -240,6 +271,15 @@ async def unwarn(ctx, case_id: int, *, reason: str = None):
     if not isinstance(target_id, int) or isinstance(target_id, bool):
         await ctx.send(f"{EMOJI['cross']} Case #{case_id} has no valid target.")
         return
+    if target_id == ctx.author.id:
+        await ctx.send(f"{EMOJI['cross']} You can't remove your own warning.")
+        return
+    member = await resolve_member(ctx.guild, target_id)
+    if member is not None:
+        error = hierarchy_error(ctx, member, "unwarn", _bot_user_id())
+        if error:
+            await ctx.send(error)
+            return
     case["removed"] = True
     try:
         save_mod_cases()
@@ -247,7 +287,6 @@ async def unwarn(ctx, case_id: int, *, reason: str = None):
         case["removed"] = False
         await ctx.send(f"{EMOJI['cross']} Couldn't save that warning change: {e}")
         return
-    member = ctx.guild.get_member(target_id)
     try:
         await _log_unwarn(ctx, member or discord.Object(id=target_id), reason or f"Removed warning #{case_id}")
     except Exception as e:
@@ -261,6 +300,10 @@ async def unwarn(ctx, case_id: int, *, reason: str = None):
 async def clearwarns(ctx, member: discord.Member, *, reason: str = None):
     if not has_mod_permission(ctx.author, ["manage_messages"]):
         await ctx.send(f"{EMOJI['cross']} You need the **Manage Messages** permission to use this.")
+        return
+    error = hierarchy_error(ctx, member, "clear warnings for", _bot_user_id())
+    if error:
+        await ctx.send(error)
         return
     active = [c for c in member_cases(ctx.guild.id, member.id) if is_active_warn(c)]
     if not active:
@@ -280,35 +323,51 @@ async def clearwarns(ctx, member: discord.Member, *, reason: str = None):
     except Exception as e:
         for c, old in zip(active, already_removed):
             c["removed"] = old
-        await ctx.send(f"{EMOJI['cross']} Couldn't clear warnings right now: {e}")
+        await _safe_edit(confirm_msg, content=f"{EMOJI['cross']} Couldn't clear warnings right now: {e}", embed=None, view=None)
         return
-    case = add_case(ctx.guild.id, "unwarn", ctx.author.id, member.id, reason or f"Cleared {len(active)} warning(s)")
+    case, err = _record_case(ctx.guild.id, "unwarn", ctx.author.id, member.id, reason or f"Cleared {len(active)} warning(s)")
+    if case is None:
+        await _safe_edit(confirm_msg, content=f"{EMOJI['warn_anim']} Cleared {len(active)} warning(s) for {member}, but couldn't log the unwarn case ({err}).", embed=None, view=None)
+        return
     result = build_case_result_embed(case, f"Cleared {len(active)} Warning(s)", ctx.author, member)
     await _safe_edit(confirm_msg, content=None, embed=result, view=None)
     await post_mod_log(ctx, case, f"Cleared {len(active)} Warning(s)")
 
 
+async def _clear_modlog(ctx):
+    missing = object()
+    previous = mod_log_channels.pop(ctx.guild.id, missing)
+    try:
+        save_mod_log_channels()
+    except Exception as e:
+        if previous is not missing:
+            mod_log_channels[ctx.guild.id] = previous
+        await ctx.send(f"{EMOJI['cross']} Couldn't save the mod-log setting: {e}")
+        return
+    await ctx.send(f"{EMOJI['check']} Mod-log channel cleared. Cases will no longer be auto-posted.")
+
+
 @bot.command(name="modlog")
 @commands.guild_only()
-async def modlog_cmd(ctx, channel: discord.TextChannel = None):
+async def modlog_cmd(ctx, channel: discord.TextChannel = None, clear: bool = False):
     if not has_mod_permission(ctx.author, ["manage_guild"]):
         await ctx.send(f"{EMOJI['cross']} You need the **Manage Server** permission to set this.")
         return
-    if channel is None:
-        missing = object()
-        previous = mod_log_channels.pop(ctx.guild.id, missing)
-        try:
-            save_mod_log_channels()
-        except Exception as e:
-            if previous is not missing:
-                mod_log_channels[ctx.guild.id] = previous
-            await ctx.send(f"{EMOJI['cross']} Couldn't save the mod-log setting: {e}")
-            return
-        await ctx.send(f"{EMOJI['check']} Mod-log channel cleared. Cases will no longer be auto-posted.")
+    if clear:
+        await _clear_modlog(ctx)
         return
-    bot_perms = _bot_permissions(ctx)
-    if bot_perms is not None and not (bot_perms.send_messages or bot_perms.manage_messages):
-        await ctx.send(f"{EMOJI['cross']} I don't have permission to send messages in that channel.")
+    if channel is None:
+        current_id = mod_log_channels.get(ctx.guild.id)
+        prefix = get_guild_prefix(ctx)
+        if current_id:
+            await ctx.send(f"{EMOJI['adminpanel']} Current mod-log channel: <#{current_id}>. Use `{prefix}modlog #channel` to change it or `{prefix}modlog clear` to disable it.")
+        else:
+            await ctx.send(f"{EMOJI['adminpanel']} No mod-log channel is set. Use `{prefix}modlog #channel` to enable case logging.")
+        return
+    me = getattr(ctx.guild, "me", None)
+    ch_perms = channel.permissions_for(me) if (me is not None and hasattr(channel, "permissions_for")) else None
+    if ch_perms is not None and not (ch_perms.view_channel and ch_perms.send_messages and ch_perms.embed_links):
+        await ctx.send(f"{EMOJI['cross']} I need **View Channel**, **Send Messages**, and **Embed Links** in {channel.mention}.")
         return
     missing = object()
     previous = mod_log_channels.get(ctx.guild.id, missing)
@@ -323,6 +382,18 @@ async def modlog_cmd(ctx, channel: discord.TextChannel = None):
         await ctx.send(f"{EMOJI['cross']} Couldn't save the mod-log setting: {e}")
         return
     await ctx.send(f"{EMOJI['check']} Mod-log channel set to {channel.mention}. All cases will be posted there from now on.")
+
+
+@modlog_cmd.error
+async def modlog_error(ctx, error):
+    if isinstance(error, commands.ChannelNotFound) and str(getattr(error, "argument", "")).strip().lower() in ("clear", "off", "reset", "none"):
+        if not has_mod_permission(ctx.author, ["manage_guild"]):
+            await ctx.send(f"{EMOJI['cross']} You need the **Manage Server** permission to set this.")
+            return
+        await _clear_modlog(ctx)
+        return
+    from .usage import command_usage_error
+    await command_usage_error(ctx, error)
 
 
 @bot.command()
@@ -348,7 +419,7 @@ async def kick(ctx, member: discord.Member, *, reason: str = None):
         return
 
     try:
-        await member.kick(reason=f"By {ctx.author} ({ctx.author.id}): {reason or 'No reason provided.'}")
+        await member.kick(reason=_audit_reason(ctx.author, reason))
     except discord.Forbidden:
         await _safe_edit(confirm_msg, content=f"{EMOJI['cross']} I don't have permission to kick that member.", embed=None, view=None)
         return
@@ -356,7 +427,10 @@ async def kick(ctx, member: discord.Member, *, reason: str = None):
         await _safe_edit(confirm_msg, content=f"{EMOJI['cross']} Failed to kick: {e}", embed=None, view=None)
         return
 
-    case = add_case(ctx.guild.id, "kick", ctx.author.id, member.id, reason)
+    case, err = _record_case(ctx.guild.id, "kick", ctx.author.id, member.id, reason)
+    if case is None:
+        await _safe_edit(confirm_msg, content=f"{EMOJI['warn_anim']} Kicked {member}, but couldn't save the case ({err}).", embed=None, view=None)
+        return
     result = build_case_result_embed(case, f"{EMOJI['kick']} Kick", ctx.author, member)
     await _safe_edit(confirm_msg, content=None, embed=result, view=None)
     await post_mod_log(ctx, case, f"{EMOJI['kick']} Kick")
@@ -372,12 +446,14 @@ async def ban(ctx, user: discord.User, *, reason: str = None):
     if bot_perms is None or not bot_perms.ban_members:
         await ctx.send(f"{EMOJI['cross']} I don't have the **Ban Members** permission.")
         return
-    member = ctx.guild.get_member(user.id)
+    member = await resolve_member(ctx.guild, user.id)
     bot_id = _bot_user_id()
     if member:
         error = hierarchy_error(ctx, member, "ban", bot_id)
     elif user.id == ctx.author.id:
         error = f"{EMOJI['cross']} You can't ban yourself."
+    elif user.id == ctx.guild.owner_id:
+        error = f"{EMOJI['cross']} You can't ban the server owner."
     elif bot_id is not None and user.id == bot_id:
         error = f"{EMOJI['cross']} Nice try."
     else:
@@ -394,7 +470,7 @@ async def ban(ctx, user: discord.User, *, reason: str = None):
         return
 
     try:
-        await ctx.guild.ban(user, reason=f"By {ctx.author} ({ctx.author.id}): {reason or 'No reason provided.'}", delete_message_seconds=0)
+        await ctx.guild.ban(user, reason=_audit_reason(ctx.author, reason), delete_message_seconds=0)
     except discord.Forbidden:
         await _safe_edit(confirm_msg, content=f"{EMOJI['cross']} I don't have permission to ban that user.", embed=None, view=None)
         return
@@ -402,7 +478,10 @@ async def ban(ctx, user: discord.User, *, reason: str = None):
         await _safe_edit(confirm_msg, content=f"{EMOJI['cross']} Failed to ban: {e}", embed=None, view=None)
         return
 
-    case = add_case(ctx.guild.id, "ban", ctx.author.id, user.id, reason)
+    case, err = _record_case(ctx.guild.id, "ban", ctx.author.id, user.id, reason)
+    if case is None:
+        await _safe_edit(confirm_msg, content=f"{EMOJI['warn_anim']} Banned {user}, but couldn't save the case ({err}).", embed=None, view=None)
+        return
     result = build_case_result_embed(case, f"{EMOJI['banuser']} Ban", ctx.author, user)
     await _safe_edit(confirm_msg, content=None, embed=result, view=None)
     await post_mod_log(ctx, case, f"{EMOJI['banuser']} Ban")
@@ -418,6 +497,7 @@ async def unban(ctx, user: discord.User, *, reason: str = None):
     if bot_perms is None or not bot_perms.ban_members:
         await ctx.send(f"{EMOJI['cross']} I don't have the **Ban Members** permission.")
         return
+    await _defer_if_slash(ctx)
     try:
         await ctx.guild.fetch_ban(user)
     except discord.NotFound:
@@ -437,14 +517,17 @@ async def unban(ctx, user: discord.User, *, reason: str = None):
         await _safe_edit(confirm_msg, content=f"{EMOJI['cross']} Cancelled.", embed=None, view=None)
         return
     try:
-        await ctx.guild.unban(user, reason=f"By {ctx.author} ({ctx.author.id}): {reason or 'No reason provided.'}")
+        await ctx.guild.unban(user, reason=_audit_reason(ctx.author, reason))
     except discord.Forbidden:
         await _safe_edit(confirm_msg, content=f"{EMOJI['cross']} I don't have permission to unban that user.", embed=None, view=None)
         return
     except Exception as e:
         await _safe_edit(confirm_msg, content=f"{EMOJI['cross']} Failed to unban: {e}", embed=None, view=None)
         return
-    case = add_case(ctx.guild.id, "unban", ctx.author.id, user.id, reason)
+    case, err = _record_case(ctx.guild.id, "unban", ctx.author.id, user.id, reason)
+    if case is None:
+        await _safe_edit(confirm_msg, content=f"{EMOJI['warn_anim']} Unbanned {user}, but couldn't save the case ({err}).", embed=None, view=None)
+        return
     result = build_case_result_embed(case, "Unban", ctx.author, user)
     await _safe_edit(confirm_msg, content=None, embed=result, view=None)
     await post_mod_log(ctx, case, "Unban")
@@ -463,6 +546,7 @@ async def purge(ctx, amount: int):
     if not 1 <= amount <= 100:
         await ctx.send(f"{EMOJI['cross']} Amount must be between 1 and 100.")
         return
+    await _defer_if_slash(ctx)
     if getattr(ctx, "interaction", None) is None:
         try:
             await ctx.message.delete()
@@ -488,7 +572,10 @@ async def note(ctx, member: discord.Member, *, text: str):
     if not (text or "").strip():
         await ctx.send(f"{EMOJI['cross']} Give me some note text to save.")
         return
-    case = add_case(ctx.guild.id, "note", ctx.author.id, member.id, text)
+    case, err = _record_case(ctx.guild.id, "note", ctx.author.id, member.id, text)
+    if case is None:
+        await ctx.send(f"{EMOJI['cross']} Couldn't save note case: {err}")
+        return
     result = build_case_result_embed(case, "Note", ctx.author, member)
     await ctx.send(embed=result)
     await post_mod_log(ctx, case, "Note")
@@ -516,9 +603,10 @@ async def softban(ctx, member: discord.Member, *, reason: str = None):
         await _safe_edit(confirm_msg, content=f"{EMOJI['cross']} Cancelled.", embed=None, view=None)
         return
 
+    prefix = get_guild_prefix(ctx)
     banned = False
     try:
-        await ctx.guild.ban(member, reason=f"Softban by {ctx.author}: {reason or 'No reason provided.'}", delete_message_seconds=604800)
+        await ctx.guild.ban(member, reason=_audit_reason(ctx.author, f"Softban - {reason or 'No reason provided.'}"), delete_message_seconds=604800)
         banned = True
         try:
             await ctx.guild.unban(member, reason="Softban cleanup - not a real ban")
@@ -526,11 +614,14 @@ async def softban(ctx, member: discord.Member, *, reason: str = None):
             try:
                 await ctx.guild.unban(member, reason="Softban cleanup retry - not a real ban")
             except Exception:
+                ban_case, _ = _record_case(ctx.guild.id, "ban", ctx.author.id, member.id, f"Softban unban failed: {reason or 'No reason provided.'}")
+                if ban_case is not None:
+                    await post_mod_log(ctx, ban_case, f"{EMOJI['banuser']} Ban (Softban Cleanup Failed)")
                 await _safe_edit(
                     confirm_msg,
                     content=(
                         f"{EMOJI['warn_anim']} {member} was banned but I couldn't remove the ban ({unban_error}). "
-                        f"Use `,unban {member.id}` or unban them manually."
+                        f"Use `{prefix}unban {member.id}` or unban them manually."
                     ),
                     embed=None, view=None,
                 )
@@ -540,6 +631,9 @@ async def softban(ctx, member: discord.Member, *, reason: str = None):
         return
     except Exception as e:
         if banned:
+            ban_case, _ = _record_case(ctx.guild.id, "ban", ctx.author.id, member.id, f"Softban interrupted: {reason or 'No reason provided.'}")
+            if ban_case is not None:
+                await post_mod_log(ctx, ban_case, f"{EMOJI['banuser']} Ban (Softban Cleanup Failed)")
             await _safe_edit(
                 confirm_msg,
                 content=f"{EMOJI['warn_anim']} {member} was banned but something failed afterwards ({e}). Check the ban list.",
@@ -549,7 +643,10 @@ async def softban(ctx, member: discord.Member, *, reason: str = None):
             await _safe_edit(confirm_msg, content=f"{EMOJI['cross']} Failed to softban: {e}", embed=None, view=None)
         return
 
-    case = add_case(ctx.guild.id, "softban", ctx.author.id, member.id, reason)
+    case, err = _record_case(ctx.guild.id, "softban", ctx.author.id, member.id, reason)
+    if case is None:
+        await _safe_edit(confirm_msg, content=f"{EMOJI['warn_anim']} Softbanned {member}, but couldn't save the case ({err}).", embed=None, view=None)
+        return
     result = build_case_result_embed(case, "Softban", ctx.author, member)
     await _safe_edit(confirm_msg, content=None, embed=result, view=None)
     await post_mod_log(ctx, case, "Softban")
@@ -562,10 +659,18 @@ async def lock(ctx, channel: discord.TextChannel = None):
         await ctx.send(f"{EMOJI['cross']} You need the **Manage Channels** permission to use this.")
         return
     channel = channel or ctx.channel
+    if isinstance(channel, discord.Thread) or not hasattr(channel, "set_permissions"):
+        await ctx.send(f"{EMOJI['cross']} Can't lock a thread — specify a text channel.")
+        return
+    me = getattr(ctx.guild, "me", None)
+    ch_perms = channel.permissions_for(me) if (me is not None and hasattr(channel, "permissions_for")) else None
+    if ch_perms is not None and not ch_perms.manage_channels:
+        await ctx.send(f"{EMOJI['cross']} I need the **Manage Channels** permission in {channel.mention}.")
+        return
     overwrite = channel.overwrites_for(ctx.guild.default_role)
     overwrite.send_messages = False
     try:
-        await channel.set_permissions(ctx.guild.default_role, overwrite=overwrite, reason=f"Locked by {ctx.author}")
+        await channel.set_permissions(ctx.guild.default_role, overwrite=overwrite, reason=f"Locked by {ctx.author}"[:512])
     except discord.Forbidden:
         await ctx.send(f"{EMOJI['cross']} I don't have permission to edit that channel's permissions.")
         return
@@ -582,10 +687,18 @@ async def unlock(ctx, channel: discord.TextChannel = None):
         await ctx.send(f"{EMOJI['cross']} You need the **Manage Channels** permission to use this.")
         return
     channel = channel or ctx.channel
+    if isinstance(channel, discord.Thread) or not hasattr(channel, "set_permissions"):
+        await ctx.send(f"{EMOJI['cross']} Can't unlock a thread — specify a text channel.")
+        return
+    me = getattr(ctx.guild, "me", None)
+    ch_perms = channel.permissions_for(me) if (me is not None and hasattr(channel, "permissions_for")) else None
+    if ch_perms is not None and not ch_perms.manage_channels:
+        await ctx.send(f"{EMOJI['cross']} I need the **Manage Channels** permission in {channel.mention}.")
+        return
     overwrite = channel.overwrites_for(ctx.guild.default_role)
     overwrite.send_messages = None
     try:
-        await channel.set_permissions(ctx.guild.default_role, overwrite=overwrite, reason=f"Unlocked by {ctx.author}")
+        await channel.set_permissions(ctx.guild.default_role, overwrite=overwrite, reason=f"Unlocked by {ctx.author}"[:512])
     except discord.Forbidden:
         await ctx.send(f"{EMOJI['cross']} I don't have permission to edit that channel's permissions.")
         return
@@ -600,6 +713,11 @@ async def unlock(ctx, channel: discord.TextChannel = None):
 async def slowmode(ctx, seconds: int):
     if not has_mod_permission(ctx.author, ["manage_channels"]):
         await ctx.send(f"{EMOJI['cross']} You need the **Manage Channels** permission to use this.")
+        return
+    me = getattr(ctx.guild, "me", None)
+    ch_perms = ctx.channel.permissions_for(me) if (me is not None and hasattr(ctx.channel, "permissions_for")) else None
+    if ch_perms is not None and not ch_perms.manage_channels:
+        await ctx.send(f"{EMOJI['cross']} I need the **Manage Channels** permission in this channel.")
         return
     if not 0 <= seconds <= 21600:
         await ctx.send(f"{EMOJI['cross']} Must be between 0 and 21600 seconds (6 hours). Use 0 to disable.")

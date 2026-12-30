@@ -13,8 +13,13 @@ intents.message_content = True
 class LuffyContext(commands.Context):
     async def send(self, content=None, *, embed=None, embeds=None, **kwargs):
         if is_plain_mode():
-            return await super().send(content, **kwargs)
-        if content and embed is None and not embeds:
+            return await super().send(content, embed=embed, embeds=embeds, **kwargs)
+        if (
+            content
+            and embed is None
+            and not embeds
+            and not isinstance(kwargs.get("view"), discord.ui.View)
+        ):
             embed = text_embed(content)
             content = None
         embed, embeds = style_embeds(embed, embeds)

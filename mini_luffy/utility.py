@@ -1,7 +1,9 @@
 import asyncio
 import types
 
-from .ai import PROMPT_CHAR_CAP, build_messages, filter_cursed_words, is_rate_limited
+import discord
+
+from .ai import PROMPT_CHAR_CAP, build_messages, filter_cursed_words, is_rate_limited, strip_custom_emojis
 from .aigate import ai_allowed_ctx, locked_text
 from .config import (
     DEEP_MAX_TOKENS,
@@ -15,6 +17,7 @@ from .config import (
 from .core import bot
 from .llm import chat_async
 from .plain import plain_messages
+from .storage import get_guild_prefix
 from .config import EMOJI
 
 
@@ -38,6 +41,9 @@ async def remindme(ctx, time_str: str, *, text):
 
     amount, unit = match.groups()
     seconds = int(amount) * TIME_UNITS[unit]
+    if seconds <= 0:
+        await ctx.send(f"{EMOJI['timeout']} Reminder duration must be greater than zero.")
+        return
     if seconds > 7 * 86400:
         await ctx.send(f"{EMOJI['timeout']} Max reminder time is 7 days.")
         return
@@ -50,7 +56,10 @@ async def remindme(ctx, time_str: str, *, text):
         await asyncio.sleep(seconds)
         text_trimmed = str(text)[:1800]
         try:
-            await channel.send(f"{EMOJI['bell']} {author.mention} reminder: {text_trimmed}")
+            await channel.send(
+                f"{EMOJI['bell']} {author.mention} reminder: {text_trimmed}",
+                allowed_mentions=discord.AllowedMentions(users=[author], everyone=False, roles=False, replied_user=False),
+            )
         except Exception as e:
             print(f"Reminder failed: {e}")
 
@@ -68,7 +77,7 @@ DEEP_RESEARCH_PROMPT = (
 async def ask_deep(ctx, *, question: str):
     """Deep web research with Kimi K3.1 Pro; only used by this opt-in command."""
     if not ai_allowed_ctx(ctx):
-        await ctx.send(locked_text())
+        await ctx.send(locked_text(get_guild_prefix(ctx)))
         return
     question = (question or "").strip()[:PROMPT_CHAR_CAP]
     if not question:
@@ -108,9 +117,9 @@ async def ask_deep(ctx, *, question: str):
             stat="deep_uses",
             timeout=DEEP_TIMEOUT_SECONDS,
         )
-        reply = filter_cursed_words(reply or "I couldn't find a good answer for that.")[:2000]
+        reply = (strip_custom_emojis(filter_cursed_words(reply)) or "I couldn't find a good answer for that.")[:2000]
         with plain_messages():
-            await ctx.send(reply)
+            await ctx.send(reply, allowed_mentions=discord.AllowedMentions.none())
         try:
             from .events import remember_bot_reply
             remember_bot_reply(ctx.channel.id, reply)
@@ -129,7 +138,7 @@ async def ask_deep(ctx, *, question: str):
 @bot.command()
 async def summarize(ctx, count: int = 20):
     if not ai_allowed_ctx(ctx):
-        await ctx.send(locked_text())
+        await ctx.send(locked_text(get_guild_prefix(ctx)))
         return
     # Defer slash interactions before history/LLM work so slow replies don't time out.
     await ctx.defer()
@@ -159,9 +168,12 @@ async def summarize(ctx, count: int = 20):
     try:
         async with ctx.channel.typing():
             summary, _ = await chat_async(prompt_messages, SUMMARY_MAX_TOKENS, temperature=0.3)
-            summary = filter_cursed_words(summary) or "I couldn't generate a summary."
+            summary = strip_custom_emojis(filter_cursed_words(summary)) or "I couldn't generate a summary."
         with plain_messages():
-            await ctx.send(f"{EMOJI['note']} **Summary of last {len(messages)} messages:**\n{summary[:1900]}")
+            await ctx.send(
+                f"{EMOJI['note']} **Summary of last {len(messages)} messages:**\n{summary[:1900]}",
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
     except Exception as e:
         print(f"Summarize error: {e}")
         with plain_messages():

@@ -37,13 +37,15 @@ def meter_bar(value, total=100, width=10, filled="▰", empty="▱"):
 
 
 def safe_md_link(label, url, limit=100):
-    """Build a markdown `[label](url)` with bracket escaping and basic URL validation."""
+    """Build a markdown `[label](url)` with bracket/URL escaping and case-insensitive scheme check."""
     text = str(label or "Unknown").replace("[", "(").replace("]", ")")
-    text = text.replace("\n", " ").strip() or "Unknown"
+    text = text.replace("\r", " ").replace("\n", " ").strip() or "Unknown"
     if limit and len(text) > limit:
         text = text[: max(0, limit - 1)] + "…"
     uri = url.strip() if isinstance(url, str) else ""
-    if uri.startswith(("http://", "https://")):
+    if uri.lower().startswith(("http://", "https://")):
+        uri = uri.replace("\r", "").replace("\n", "").replace(" ", "%20")
+        uri = uri.replace("<", "%3C").replace(">", "%3E").replace("(", "%28").replace(")", "%29")
         return f"[{text}]({uri})"
     return text
 
@@ -124,34 +126,27 @@ def card_embed(
     return style_embed(embed)
 
 
-def _custom_emoji_tuple(*keys):
-    try:
-        from .config import EMOJI
-    except Exception:
-        return ()
-    return tuple(EMOJI[k] for k in keys if k in EMOJI)
+def _trim_tag_safe(text, limit=4096):
+    if len(text) <= limit:
+        return text
+    cut = text[: max(0, limit - 3)]
+    last_open = cut.rfind("<")
+    if last_open != -1 and cut.rfind(">") < last_open:
+        cut = cut[:last_open]
+    return cut + "..."
 
 
 def text_embed(content, color=None):
-    content = str(content)
-    if len(content) > 4096:
-        content = content[:4093] + "..."
+    content = _trim_tag_safe(str(content), 4096)
     if color is None:
-        danger_prefixes = ("❌", "🚫", "🛑", "⛔") + _custom_emoji_tuple("disabled", "banuser", "kick", "cross", "trash")
-        success_prefixes = ("✅", "➕", "📬", "🎉", "🔓", "♻️") + _custom_emoji_tuple("unlock", "check")
-        warn_prefixes = ("⏰", "⚠️", "⌛", "⏳", "🔒") + _custom_emoji_tuple("lockx", "permission", "loading", "warn_anim", "timeout")
+        danger_prefixes = ("❌", "🚫", "🛑", "⛔")
+        success_prefixes = ("✅", "➕", "📬", "🎉", "🔓", "♻️")
+        warn_prefixes = ("⏰", "⚠️", "⌛", "⏳", "🔒")
         music_prefixes = (
             "▶️", "🎵", "🎶", "🎧", "⏮️", "⏭️", "⏯️", "⏸️", "🔁", "🔀",
             "♾️", "🔊", "🔉", "⏩", "⏪", "⏫", "📻", "🎚️", "🎛️",
-        ) + _custom_emoji_tuple(
-            "playbuttton", "pause", "prev", "rew", "fwd", "loop", "shuffle",
-            "autoplay", "volume_mute", "volume_down", "musicplayer", "vinyl", "recordbutton",
-            "volumeup", "openeddooraperture", "note_float", "lyric_pulse", "fairplay",
         )
-        info_prefixes = ("🔎", "🔍", "ℹ️", "📋", "📝", "🧠", "🧹") + _custom_emoji_tuple(
-            "help", "robot", "settings", "openfolder", "clock", "queue", "lyrics", "search",
-            "note", "refresh_anim", "arrow_left", "arrow_right",
-        )
+        info_prefixes = ("🔎", "🔍", "ℹ️", "📋", "📝", "🧠", "🧹")
         if content.startswith(danger_prefixes):
             color = ACCENT_DANGER
         elif content.startswith(success_prefixes):
@@ -162,11 +157,11 @@ def text_embed(content, color=None):
             color = ACCENT_MUSIC
         elif content.startswith(info_prefixes):
             color = ACCENT_INFO
-        elif content.startswith(("🔥",) + _custom_emoji_tuple("fire_anim")):
+        elif content.startswith(("🔥",)):
             color = ACCENT_COOK
         elif content.startswith(("🌿",)):
             color = ACCENT_CHILL
-        elif content.startswith(("🏆", "⭐", "✨") + _custom_emoji_tuple("crown", "heart", "sparkles", "sparkle_anim")):
+        elif content.startswith(("🏆", "⭐", "✨")):
             color = ACCENT_GOLD
         else:
             color = DEFAULT_EMBED_COLOR

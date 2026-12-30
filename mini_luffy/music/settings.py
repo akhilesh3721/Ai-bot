@@ -31,7 +31,9 @@ LAVALINK_SSL = _env_bool("LAVALINK_SSL", _env_bool("LAVALINK_SECURE", False))
 DEFAULT_LAVALINK_NODES = [
     # Verified live DAVE-capable (Lavalink >= 4.2.0) public nodes (tested 2026-12-30):
     ("lavalink.serenetia.com", 443, "BatuManaBisa", True),       # v4.4.51 — YouTube + SoundCloud
-    ("lavalink-free.cratehost.in", 443, "https://cratehost.in", True),  # v4.3.0 — YouTube backup
+    ("freelavalinkvinster.in", 443, "youshallnotpass", True),    # v4.3.0 — YouTube + SoundCloud
+    ("lavalink-free.cratehost.in", 443, "https://cratehost.in", True),  # v4.3.0 — YouTube
+    ("lavalink.naig.me", 443, "naig1229", True),                 # v4.2.2 — YouTube
 ]
 
 def _split_node_entry(chunk):
