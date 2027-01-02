@@ -19,7 +19,7 @@ SLASH_DESCRIPTIONS = {
     "roast": "Give yourself or another member a playful roast.",
     "mode": "View or switch AI personality mode (cook, chill, normal).",
     "ship": "Calculate compatibility between two members.",
-    "tictactoe": "Challenge another member to a multiplayer Tic-Tac-Toe match.",
+    "tictactoe": "Play Tic-Tac-Toe against another member or Mini Luffy AI.",
     "timeout": "Temporarily timeout a member.",
     "unmute": "Remove a member's timeout.",
     "warn": "Warn a member and record a moderation case.",

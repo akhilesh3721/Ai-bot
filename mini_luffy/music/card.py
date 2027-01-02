@@ -48,6 +48,9 @@ _ARTWORK_CACHE_LIMIT = 64
 _ARTWORK_MAX_BYTES = 5 * 1024 * 1024
 _ARTWORK_TIMEOUT = aiohttp.ClientTimeout(total=3, connect=1.5, sock_read=2)
 _ARTWORK_SESSION: aiohttp.ClientSession | None = None
+_ARTWORK_SESSION_CREATED_AT: float = 0.0
+_ARTWORK_SESSION_MAX_AGE: float = 6 * 3600
+_send_np_locks: dict[int, asyncio.Lock] = {}
 # Track key -> accent_rgb so embed builder matches the generated PNG without refetching
 _TRACK_ACCENT_CACHE = {}
 _TRACK_ACCENT_CACHE_LIMIT = 128
@@ -150,9 +153,24 @@ def _cache_artwork(url, image, accent):
 
 
 def _get_artwork_session():
-    global _ARTWORK_SESSION
-    if _ARTWORK_SESSION is None or _ARTWORK_SESSION.closed:
-        _ARTWORK_SESSION = aiohttp.ClientSession(timeout=_ARTWORK_TIMEOUT)
+    global _ARTWORK_SESSION, _ARTWORK_SESSION_CREATED_AT
+    import time as _t
+    now = _t.monotonic()
+    stale = _ARTWORK_SESSION is not None and (now - _ARTWORK_SESSION_CREATED_AT) >= _ARTWORK_SESSION_MAX_AGE
+    if _ARTWORK_SESSION is None or _ARTWORK_SESSION.closed or stale:
+        old = _ARTWORK_SESSION
+        if old is not None and not old.closed:
+            try:
+                from .player import spawn_bg_task
+                spawn_bg_task(old.close())
+            except Exception:
+                pass
+        try:
+            connector = aiohttp.TCPConnector(limit=16, ttl_dns_cache=300, keepalive_timeout=30, enable_cleanup_closed=True)
+            _ARTWORK_SESSION = aiohttp.ClientSession(timeout=_ARTWORK_TIMEOUT, connector=connector)
+        except Exception:
+            _ARTWORK_SESSION = aiohttp.ClientSession(timeout=_ARTWORK_TIMEOUT)
+        _ARTWORK_SESSION_CREATED_AT = now
     return _ARTWORK_SESSION
 
 
@@ -808,21 +826,31 @@ async def _render_card_edit(view, player, interaction=None):
 
 async def refresh_now_playing(player: LuffyPlayer, interaction=None):
     """Immediate refresh (used by buttons and commands after state changes). Returns True on success."""
+    guild = getattr(player, "guild", None)
+    if guild is None:
+        return False
     try:
-        return await _render_card_edit(now_playing_views.get(player.guild.id), player, interaction=interaction)
+        return await _render_card_edit(now_playing_views.get(guild.id), player, interaction=interaction)
     except Exception as e:
         print(f"[Music] refresh_now_playing failed: {e!r}")
         return False
 
 
+_MAX_PAUSED_IDLE_POLLS = 90  # 90 * 20s = 30 min paused -> stop polling until resumed
+
+
 def schedule_now_playing_updates(player: LuffyPlayer):
     """Keeps the card's waveform progress bar accurate by periodically regenerating it."""
-    guild_id = player.guild.id
+    guild = getattr(player, "guild", None)
+    if guild is None:
+        return
+    guild_id = guild.id
     cancel_now_playing_updates(guild_id)
 
     async def _updater():
         from .player import _same_track
         failures = 0
+        paused_polls = 0
         expected = player.current
         while True:
             await asyncio.sleep(CARD_UPDATE_INTERVAL)
@@ -831,7 +859,11 @@ def schedule_now_playing_updates(player: LuffyPlayer):
             if getattr(getattr(player, "guild", None), "voice_client", None) is not player:
                 return
             if player.paused:
+                paused_polls += 1
+                if paused_polls >= _MAX_PAUSED_IDLE_POLLS:
+                    return
                 continue
+            paused_polls = 0
             if not player.playing or not player.current or not _same_track(player.current, expected):
                 return
             view = now_playing_views.get(guild_id)
@@ -902,11 +934,33 @@ async def disable_now_playing(guild_id, *, ended_label="ENDED", player=None):
         pass
 
 
+def _get_send_np_lock(guild_id: int) -> asyncio.Lock:
+    lock = _send_np_locks.get(guild_id)
+    if lock is None:
+        if len(_send_np_locks) > 256:
+            for gid, lk in list(_send_np_locks.items()):
+                if not lk.locked() and gid not in now_playing_views:
+                    _send_np_locks.pop(gid, None)
+        lock = asyncio.Lock()
+        _send_np_locks[guild_id] = lock
+    return lock
+
+
 async def send_now_playing(player: LuffyPlayer, track):
-    """Posts the two-container Studio Glass now-playing message. Always builds a fresh control view."""
+    """Posts the two-container Studio Glass now-playing message. Always builds a fresh control view.
+    Serialized per guild so rapid skips or node failovers cannot race and delete newer cards."""
+    guild = getattr(player, "guild", None)
+    if guild is None:
+        return
+    guild_id = guild.id
+    lock = _get_send_np_lock(guild_id)
+    async with lock:
+        await _send_now_playing_locked(player, track, guild_id)
+
+
+async def _send_now_playing_locked(player: LuffyPlayer, track, guild_id: int):
     from .player import _same_track
     from .views import MusicControlView  # lazy: views.py imports this module
-    guild_id = player.guild.id
     channel = player.home
     if not channel:
         return

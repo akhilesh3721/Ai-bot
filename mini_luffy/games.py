@@ -110,6 +110,24 @@ def _ttt_emojis():
     return EMOJI
 
 
+_AI_DIFFICULTY_ALIASES = {
+    "easy": "easy",
+    "chill": "easy",
+    "noob": "easy",
+    "medium": "medium",
+    "normal": "medium",
+    "mid": "medium",
+    "hard": "unbeatable",
+    "unbeatable": "unbeatable",
+    "impossible": "unbeatable",
+    "pro": "unbeatable",
+}
+
+
+def normalize_ttt_difficulty(raw: str | None) -> str:
+    return _AI_DIFFICULTY_ALIASES.get(str(raw or "").strip().lower(), "unbeatable")
+
+
 def tictactoe_winner_line(board):
     """Returns (symbol, (a, b, c)) when won, or (None, None)."""
     for a, b, c in TICTACTOE_WIN_LINES:
@@ -123,19 +141,127 @@ def tictactoe_winner(board):
     return winner
 
 
+def _minimax(board, current_sym, ai_sym, opp_sym, depth, alpha, beta):
+    winner = tictactoe_winner(board)
+    if winner == ai_sym:
+        return 10 - depth
+    if winner == opp_sym:
+        return depth - 10
+    if all(board):
+        return 0
+    maximizing = current_sym == ai_sym
+    best = -99 if maximizing else 99
+    for i in range(9):
+        if board[i] is not None:
+            continue
+        board[i] = current_sym
+        score = _minimax(board, opp_sym if maximizing else ai_sym, ai_sym, opp_sym, depth + 1, alpha, beta)
+        board[i] = None
+        if maximizing:
+            if score > best:
+                best = score
+            alpha = max(alpha, best)
+        else:
+            if score < best:
+                best = score
+            beta = min(beta, best)
+        if beta <= alpha:
+            break
+    return best
+
+
+def _find_immediate_move(board, sym):
+    for i in range(9):
+        if board[i] is not None:
+            continue
+        board[i] = sym
+        won = tictactoe_winner(board) == sym
+        board[i] = None
+        if won:
+            return i
+    return None
+
+
+def choose_ai_move(board, ai_symbol="O", difficulty="unbeatable") -> int | None:
+    """Pick the AI's move index (0-8) for Tic-Tac-Toe using alpha-beta Minimax."""
+    empty = [i for i, cell in enumerate(board) if cell is None]
+    if not empty:
+        return None
+    diff = normalize_ttt_difficulty(difficulty)
+    opp_symbol = "X" if ai_symbol == "O" else "O"
+
+    if diff == "easy":
+        if random.random() < 0.30:
+            win_mv = _find_immediate_move(list(board), ai_symbol)
+            if win_mv is not None:
+                return win_mv
+            blk_mv = _find_immediate_move(list(board), opp_symbol)
+            if blk_mv is not None:
+                return blk_mv
+        return random.choice(empty)
+
+    if diff == "medium":
+        win_mv = _find_immediate_move(list(board), ai_symbol)
+        if win_mv is not None:
+            return win_mv
+        blk_mv = _find_immediate_move(list(board), opp_symbol)
+        if blk_mv is not None:
+            return blk_mv
+        if random.random() < 0.40:
+            return random.choice(empty)
+
+    # Optimal minimax with alpha-beta pruning + randomized tie-breaking for lively openings
+    work = list(board)
+    best_score = -99
+    best_moves = []
+    for i in empty:
+        work[i] = ai_symbol
+        score = _minimax(work, opp_symbol, ai_symbol, opp_symbol, 1, -99, 99)
+        work[i] = None
+        if score > best_score:
+            best_score = score
+            best_moves = [i]
+        elif score == best_score:
+            best_moves.append(i)
+    return random.choice(best_moves) if best_moves else random.choice(empty)
+
+
+_AI_TAUNTS_WIN = (
+    "gg ez, calculated every timeline",
+    "not even close tbh",
+    "too clean, wanna rematch?",
+)
+_AI_TAUNTS_DRAW = (
+    "respect — solid draw! Run it back?",
+    "deadlocked. One more?",
+)
+_AI_TAUNTS_LOSS = (
+    "yo fair play, you actually got me",
+    "alright respect, rematch me rn",
+)
+
+
+def _ttt_player_label(view, player_id, guild):
+    if getattr(view, "vs_ai", False) and player_id == getattr(view, "ai_player_id", None):
+        return f"**Mini Luffy AI** (`{view.ai_difficulty.title()}`)"
+    member = guild.get_member(player_id) if guild else None
+    return member.mention if member else f"<@{player_id}>"
+
+
+def _ttt_ai_bot_id():
+    return getattr(getattr(bot, "user", None), "id", None) or -1
+
+
 def build_tictactoe_embed(view, guild, status=None, *, outcome=None):
     E = _ttt_emojis()
-    x_member = guild.get_member(view.x_player_id) if guild else None
-    o_member = guild.get_member(view.o_player_id) if guild else None
-    x_mention = x_member.mention if x_member else f"<@{view.x_player_id}>"
-    o_mention = o_member.mention if o_member else f"<@{view.o_player_id}>"
+    x_mention = _ttt_player_label(view, view.x_player_id, guild)
+    o_mention = _ttt_player_label(view, view.o_player_id, guild)
     moves = sum(1 for cell in view.board if cell is not None)
 
     if status is None:
         current_id = view.x_player_id if view.turn == "X" else view.o_player_id
         current_emoji = E["ttt_x"] if view.turn == "X" else E["ttt_o"]
-        current_member = guild.get_member(current_id) if guild else None
-        status = f"{E['sparkle_anim']} Turn: {current_emoji} {current_member.mention if current_member else f'<@{current_id}>'}"
+        status = f"{E['sparkle_anim']} Turn: {current_emoji} {_ttt_player_label(view, current_id, guild)}"
 
     if not view.finished:
         color = TTT_COLOR_X if view.turn == "X" else TTT_COLOR_O
@@ -160,11 +286,13 @@ def build_tictactoe_embed(view, guild, status=None, *, outcome=None):
 
     board_bar = meter_bar(moves, 9, width=9, filled="▰", empty="▱")
     desc = f"{status}\n-# Board: `{board_bar}`  `{moves}/9`"
+    if getattr(view, "vs_ai", False):
+        desc += f"  •  Mode: `VS AI ({view.ai_difficulty.title()})`"
     if total_games > 0:
         desc += f"  •  Series: `{x_wins}`–`{o_wins}`" + (f" (`{draws}` draw{'s' if draws != 1 else ''})" if draws else "")
 
     embed = discord.Embed(
-        title=f"{E['sparkle_anim']} Tic-Tac-Toe",
+        title=f"{E['sparkle_anim']} Tic-Tac-Toe" + (" • VS AI" if getattr(view, "vs_ai", False) else ""),
         description=desc,
         color=color,
     )
@@ -172,18 +300,38 @@ def build_tictactoe_embed(view, guild, status=None, *, outcome=None):
     embed.set_author(name=f"ARENA  •  GAME {game_num}  •  MOVE {moves}/9")
     embed.add_field(name=x_label, value=f"{x_mention}" + (f"\n-# Wins: `{x_wins}`" if total_games > 0 else ""), inline=True)
     embed.add_field(name=o_label, value=f"{o_mention}" + (f"\n-# Wins: `{o_wins}`" if total_games > 0 else ""), inline=True)
-    embed.set_footer(text="Tap a frosted square to play • Rematch swaps X/O and keeps score")
+    embed.set_footer(
+        text=(
+            "Tap a square or tell Mini Luffy your move • Rematch swaps X/O"
+            if getattr(view, "vs_ai", False)
+            else "Tap a frosted square to play • Rematch swaps X/O and keeps score"
+        )
+    )
     return style_embed(embed)
 
 
 class TicTacToeView(LuffyPanel):
-    def __init__(self, guild_id, channel_id, x_player_id, o_player_id, *, scores=None):
+    def __init__(
+        self,
+        guild_id,
+        channel_id,
+        x_player_id,
+        o_player_id,
+        *,
+        scores=None,
+        vs_ai: bool = False,
+        ai_difficulty: str = "unbeatable",
+        ai_player_id: int | None = None,
+    ):
         super().__init__(timeout=180)
         E = _ttt_emojis()
         self.guild_id = guild_id
         self.channel_id = channel_id
         self.x_player_id = x_player_id
         self.o_player_id = o_player_id
+        self.vs_ai = bool(vs_ai)
+        self.ai_difficulty = normalize_ttt_difficulty(ai_difficulty)
+        self.ai_player_id = ai_player_id if (self.vs_ai and ai_player_id is not None) else (_ttt_ai_bot_id() if self.vs_ai else None)
         self.scores = dict(scores) if scores is not None else {x_player_id: 0, o_player_id: 0, "draws": 0}
         self.board = [None] * 9
         self.turn = "X"
@@ -216,6 +364,9 @@ class TicTacToeView(LuffyPanel):
         self._rematch_btn.callback = self.rematch
         self.add_item(self._rematch_btn)
 
+        if self.vs_ai and self.x_player_id == self.ai_player_id:
+            self._apply_ai_turn(guild=None)
+
     def _snapshot(self):
         return (
             list(self.board),
@@ -244,6 +395,50 @@ class TicTacToeView(LuffyPanel):
         if reg_view is self:
             TICTACTOE_GAMES[key] = self
 
+    def _place_mark(self, position: int, symbol: str):
+        E = _ttt_emojis()
+        self.board[position] = symbol
+        btn = self._grid_buttons[position]
+        btn.emoji = E["ttt_x"] if symbol == "X" else E["ttt_o"]
+        btn.style = discord.ButtonStyle.secondary
+        btn.disabled = True
+
+    def _evaluate_board(self, guild):
+        E = _ttt_emojis()
+        winner, win_line = tictactoe_winner_line(self.board)
+        if winner:
+            winner_id = self.x_player_id if winner == "X" else self.o_player_id
+            self.winner_id = winner_id
+            self.scores[winner_id] = self.scores.get(winner_id, 0) + 1
+            win_badge = E["ttt_x"] if winner == "X" else E["ttt_o"]
+            if self.vs_ai:
+                taunt = random.choice(_AI_TAUNTS_WIN if winner_id == self.ai_player_id else _AI_TAUNTS_LOSS)
+                status = f"{E['ttt_trophy_anim']} {_ttt_player_label(self, winner_id, guild)} ({win_badge}) wins! — *{taunt}*"
+            else:
+                status = f"{E['ttt_trophy_anim']} {_ttt_player_label(self, winner_id, guild)} ({win_badge}) wins!"
+            self._finish_game(win_line=win_line, winner_symbol=winner)
+            return status, "win"
+        if all(self.board):
+            self.scores["draws"] = self.scores.get("draws", 0) + 1
+            msg = random.choice(_AI_TAUNTS_DRAW) if self.vs_ai else "Draw game! Run it back?"
+            self._finish_game()
+            return f"{E['fairplay']} {msg}", "draw"
+        self.turn = "O" if self.turn == "X" else "X"
+        return None, None
+
+    def _apply_ai_turn(self, guild):
+        if not self.vs_ai or self.finished:
+            return None, None, None
+        ai_sym = "X" if self.x_player_id == self.ai_player_id else "O"
+        if self.turn != ai_sym:
+            return None, None, None
+        pos = choose_ai_move(self.board, ai_symbol=ai_sym, difficulty=self.ai_difficulty)
+        if pos is None:
+            return None, None, None
+        self._place_mark(pos, ai_sym)
+        status, outcome = self._evaluate_board(guild)
+        return pos, status, outcome
+
     def _finish_game(self, win_line=None, winner_symbol=None):
         E = _ttt_emojis()
         self.finished = True
@@ -269,6 +464,8 @@ class TicTacToeView(LuffyPanel):
         if interaction.user.id not in {self.x_player_id, self.o_player_id}:
             await interaction.response.send_message(f"{E['cross']} You are not one of the players.", ephemeral=True)
             return False
+        if self.vs_ai and interaction.user.id == self.ai_player_id:
+            return False
         return True
 
     async def play(self, interaction, position):
@@ -286,32 +483,12 @@ class TicTacToeView(LuffyPanel):
             return
 
         snap = self._snapshot()
-        self.board[position] = self.turn
-        btn = self._grid_buttons[position]
-        btn.emoji = E["ttt_x"] if self.turn == "X" else E["ttt_o"]
-        # Dark slate surface keeps glowing coral X and cyan O super crisp.
-        btn.style = discord.ButtonStyle.secondary
-        btn.disabled = True
-
-        winner, win_line = tictactoe_winner_line(self.board)
-        outcome = None
-        if winner:
-            winner_id = self.x_player_id if winner == "X" else self.o_player_id
-            self.winner_id = winner_id
-            self.scores[winner_id] = self.scores.get(winner_id, 0) + 1
-            winner_member = interaction.guild.get_member(winner_id) if interaction.guild else None
-            win_badge = E["ttt_x"] if winner == "X" else E["ttt_o"]
-            status = f"{E['ttt_trophy_anim']} {winner_member.mention if winner_member else f'<@{winner_id}>'} ({win_badge}) wins!"
-            outcome = "win"
-            self._finish_game(win_line=win_line, winner_symbol=winner)
-        elif all(self.board):
-            self.scores["draws"] = self.scores.get("draws", 0) + 1
-            status = f"{E['fairplay']} Draw game! Run it back?"
-            outcome = "draw"
-            self._finish_game()
-        else:
-            self.turn = "O" if self.turn == "X" else "X"
-            status = None
+        self._place_mark(position, self.turn)
+        status, outcome = self._evaluate_board(interaction.guild)
+        if not self.finished and self.vs_ai:
+            _ai_pos, ai_status, ai_outcome = self._apply_ai_turn(interaction.guild)
+            if ai_status is not None:
+                status, outcome = ai_status, ai_outcome
         try:
             await interaction.response.edit_message(
                 embed=build_tictactoe_embed(self, interaction.guild, status, outcome=outcome),
@@ -320,6 +497,38 @@ class TicTacToeView(LuffyPanel):
         except Exception:
             self._restore(snap)
             raise
+
+    async def play_move_from_chat(self, user_id: int, position: int, guild):
+        """Play a square on behalf of a human player typing in chat (for AI tool calling)."""
+        if self.finished:
+            return False, "That game has already ended.", None
+        if user_id not in {self.x_player_id, self.o_player_id}:
+            return False, "You're not in the active Tic-Tac-Toe game in this channel.", None
+        expected_id = self.x_player_id if self.turn == "X" else self.o_player_id
+        if user_id != expected_id:
+            return False, f"It's not your turn yet — waiting for {self.turn}.", None
+        if not 0 <= int(position) <= 8 or self.board[int(position)] is not None:
+            return False, f"Square {int(position) + 1} is invalid or already taken.", None
+
+        snap = self._snapshot()
+        pos = int(position)
+        self._place_mark(pos, self.turn)
+        status, outcome = self._evaluate_board(guild)
+        ai_pos = None
+        if not self.finished and self.vs_ai:
+            ai_pos, ai_status, ai_outcome = self._apply_ai_turn(guild)
+            if ai_status is not None:
+                status, outcome = ai_status, ai_outcome
+        if getattr(self, "message", None):
+            try:
+                await self.message.edit(
+                    embed=build_tictactoe_embed(self, guild, status, outcome=outcome),
+                    view=self,
+                )
+            except Exception:
+                self._restore(snap)
+                return False, "Couldn't update the Tic-Tac-Toe board message.", None
+        return True, (status or f"Played square {pos + 1}."), {"human_pos": pos + 1, "ai_pos": (ai_pos + 1 if ai_pos is not None else None), "outcome": outcome}
 
     async def forfeit(self, interaction):
         E = _ttt_emojis()
@@ -330,14 +539,13 @@ class TicTacToeView(LuffyPanel):
         winner_id = self.o_player_id if interaction.user.id == self.x_player_id else self.x_player_id
         self.winner_id = winner_id
         self.scores[winner_id] = self.scores.get(winner_id, 0) + 1
-        winner = interaction.guild.get_member(winner_id) if interaction.guild else None
         self._finish_game()
         try:
             await interaction.response.edit_message(
                 embed=build_tictactoe_embed(
                     self,
                     interaction.guild,
-                    f"{E['ttt_flag']} {interaction.user.mention} forfeited • {E['ttt_trophy_anim']} {winner.mention if winner else f'<@{winner_id}>'} wins!",
+                    f"{E['ttt_flag']} {interaction.user.mention} forfeited • {E['ttt_trophy_anim']} {_ttt_player_label(self, winner_id, interaction.guild)} wins!",
                     outcome="forfeit",
                 ),
                 view=self,
@@ -361,6 +569,9 @@ class TicTacToeView(LuffyPanel):
             self.o_player_id,
             self.x_player_id,
             scores=self.scores,
+            vs_ai=self.vs_ai,
+            ai_difficulty=self.ai_difficulty,
+            ai_player_id=self.ai_player_id,
         )
         TICTACTOE_GAMES[key] = new_view
         self._rematch_btn.disabled = True
@@ -410,12 +621,78 @@ class TicTacToeView(LuffyPanel):
                 pass
 
 
+async def start_ai_tictactoe(
+    guild,
+    channel,
+    user,
+    *,
+    difficulty: str = "unbeatable",
+    ai_goes_first: bool = False,
+    start_position: int | None = None,
+):
+    """Start a Tic-Tac-Toe game against Mini Luffy AI. Returns (ok, message, view)."""
+    key = (guild.id, channel.id)
+    if key in TICTACTOE_GAMES:
+        return False, "A Tic-Tac-Toe game is already active in this channel.", TICTACTOE_GAMES[key]
+    ai_id = _ttt_ai_bot_id()
+    diff = normalize_ttt_difficulty(difficulty)
+    x_id, o_id = (ai_id, user.id) if ai_goes_first else (user.id, ai_id)
+    view = TicTacToeView(
+        guild.id,
+        channel.id,
+        x_id,
+        o_id,
+        vs_ai=True,
+        ai_difficulty=diff,
+        ai_player_id=ai_id,
+    )
+    status = None
+    outcome = None
+    if start_position is not None and not ai_goes_first:
+        try:
+            pos = int(start_position)
+            if 0 <= pos <= 8 and view.board[pos] is None:
+                view._place_mark(pos, view.turn)
+                status, outcome = view._evaluate_board(guild)
+                if not view.finished:
+                    _ap, ai_status, ai_outcome = view._apply_ai_turn(guild)
+                    if ai_status is not None:
+                        status, outcome = ai_status, ai_outcome
+        except (TypeError, ValueError):
+            pass
+    TICTACTOE_GAMES[key] = view
+    try:
+        view.message = await channel.send(
+            embed=build_tictactoe_embed(view, guild, status, outcome=outcome),
+            view=view,
+        )
+    except Exception as e:
+        if TICTACTOE_GAMES.get(key) is view:
+            TICTACTOE_GAMES.pop(key, None)
+        view.stop()
+        print(f"[Games] Failed to start AI tictactoe: {e!r}")
+        return False, f"Couldn't start Tic-Tac-Toe: {e}", None
+    return True, f"Started Tic-Tac-Toe vs Mini Luffy AI ({diff}).", view
+
+
 @bot.command(name="tictactoe", aliases=["ttt"])
 @commands.guild_only()
-async def tictactoe(ctx, member: discord.Member):
+async def tictactoe(ctx, member: discord.Member = None, difficulty: str = "unbeatable"):
+    """Play Tic-Tac-Toe vs another member or omit opponent to challenge Mini Luffy AI!"""
     E = _ttt_emojis()
+    bot_id = getattr(getattr(bot, "user", None), "id", None)
+    if member is None or (bot_id is not None and member.id == bot_id):
+        ok, msg, _view = await start_ai_tictactoe(
+            ctx.guild,
+            ctx.channel,
+            ctx.author,
+            difficulty=difficulty,
+        )
+        if not ok:
+            await ctx.send(f"{E['cross']} {msg}")
+        return
     if member.bot or member.id == ctx.author.id:
-        await ctx.send(f"{E['cross']} Choose another human member to play against.")
+        await ctx.send(f"{E['cross']} Choose another human member, or leave empty to play vs **Mini Luffy AI**!")
         return
     key = (ctx.guild.id, ctx.channel.id)
     if key in TICTACTOE_GAMES:
@@ -434,3 +711,26 @@ async def tictactoe(ctx, member: discord.Member):
         view.stop()
         print(f"[Games] Failed to start tictactoe: {e!r}")
         raise
+
+
+@tictactoe.error
+async def tictactoe_error(ctx, error):
+    E = _ttt_emojis()
+    arg = str(getattr(error, "argument", "") or "").strip().lower()
+    if isinstance(error, commands.MemberNotFound) and arg in ("ai", "bot", "luffy", "cpu", "miniluffy", *_AI_DIFFICULTY_ALIASES):
+        diff = arg if arg in _AI_DIFFICULTY_ALIASES else "unbeatable"
+        if arg not in _AI_DIFFICULTY_ALIASES:
+            parts = (getattr(getattr(ctx, "message", None), "content", "") or "").strip().split()
+            for tok in parts[2:]:
+                cand = tok.strip().lower()
+                if cand in _AI_DIFFICULTY_ALIASES:
+                    diff = cand
+                    break
+        ok, msg, _view = await start_ai_tictactoe(ctx.guild, ctx.channel, ctx.author, difficulty=diff)
+        if not ok:
+            await ctx.send(f"{E['cross']} {msg}")
+        return
+    if isinstance(error, commands.MemberNotFound):
+        await ctx.send(f"{E['cross']} Couldn't find that member. Use `,ttt @user` or `,ttt ai [easy|medium|unbeatable]`.")
+        return
+    await ctx.send(f"{E['cross']} Couldn't start Tic-Tac-Toe: {error}")

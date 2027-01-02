@@ -18,6 +18,7 @@ from .player import (
     render_voice_status,
     schedule_empty_vc_autoplay_stop,
     schedule_idle_disconnect,
+    spawn_bg_task,
     track_requester,
     update_voice_status,
 )
@@ -33,52 +34,53 @@ async def on_wavelink_track_start(payload: wavelink.TrackStartEventPayload):
     player: LuffyPlayer = payload.player
     if not player:
         return
-    cancel_idle_disconnect(player.guild.id)
+    guild = getattr(player, "guild", None)
+    if guild is None:
+        return
+    active_vc = getattr(guild, "voice_client", None)
+    if active_vc is not None and active_vc is not player:
+        return  # stale event from an already-replaced player during failover
+    guild_id = guild.id
+    cancel_idle_disconnect(guild_id)
     player._last_idle_at = None
     if has_human_listeners(player):
-        cancel_empty_vc_timer(player.guild.id)
-    elif is_autoplay_active(player, player.guild.id):
+        cancel_empty_vc_timer(guild_id)
+    elif is_autoplay_active(player, guild_id):
         # Do not reset an existing countdown, so consecutive 3-min tracks still stop after 10 min empty.
         schedule_empty_vc_autoplay_stop(player, reset=False)
 
-    filter_task = asyncio.create_task(apply_filters(player, only_if_needed=True))
+    filter_task = spawn_bg_task(apply_filters(player, only_if_needed=True))
 
-    if guessing_active.get(player.guild.id):
+    async def _await_filters():
+        if filter_task is None:
+            return
         try:
-            await filter_task
+            await asyncio.wait_for(asyncio.shield(filter_task), timeout=7.0)
         except Exception as e:
             print(f"[Music] apply_filters failed: {e}")
+
+    if guessing_active.get(guild_id):
+        await _await_filters()
         return  # minigame round in progress - don't spoil the title/artist
 
-    # Voice-channel status first and on its own, so a card/send problem can never skip it.
-    # (Discord shows the ** markers literally, giving the bold-looking "** Now Playing: ... **" style.)
-    # TrackStartEventPayload.track is a freshly decoded copy from Lavalink (no requester extras,
-    # and not the same object as player.current). Prefer the original Playable so requester info
-    # survives and send_now_playing()'s current-track guard doesn't abort every automatic card.
     track = (
         getattr(payload, "original", None)
         or getattr(player, "current", None)
         or getattr(payload, "track", None)
     )
     if track is None:
-        try:
-            await filter_task
-        except Exception as e:
-            print(f"[Music] apply_filters failed: {e}")
+        await _await_filters()
         return
     title = str(getattr(track, "title", None) or "Unknown track")
 
     # Start rendering/posting the card immediately; voice status and filter updates run alongside it.
-    card_task = asyncio.create_task(send_now_playing(player, track))
-    try:
-        await filter_task
-    except Exception as e:
-        print(f"[Music] apply_filters failed: {e}")
+    card_task = spawn_bg_task(send_now_playing(player, track))
+    await _await_filters()
     await update_voice_status(player, render_voice_status(player, track=track))
-    if auto_lyrics_enabled.get(player.guild.id) and getattr(player, "home", None) is not None:
-        asyncio.create_task(send_auto_lyrics(player, track))
+    if auto_lyrics_enabled.get(guild_id) and getattr(player, "home", None) is not None:
+        spawn_bg_task(send_auto_lyrics(player, track))
     try:
-        recent_tracks[player.guild.id].append({
+        recent_tracks[guild_id].append({
             "title": title,
             "uri": getattr(track, "uri", None),
             "duration": "Live" if getattr(track, "is_stream", False) else format_duration(getattr(track, "length", 0) or 0),
@@ -86,36 +88,75 @@ async def on_wavelink_track_start(payload: wavelink.TrackStartEventPayload):
         })
     except Exception as e:
         print(f"[Music] recent_tracks append failed: {e!r}")
+    if card_task is not None:
+        try:
+            await card_task
+        except Exception as e:
+            import traceback
+            print(f"[Music] on_wavelink_track_start error: {e!r}")
+            traceback.print_exc()
+
+
+async def _ensure_queue_advances(player: LuffyPlayer, guild, reason: str):
+    """After a track ends with songs still queued, wait briefly for Wavelink's auto-advance;
+    if it silently stalled (common on public nodes after long uptime), kick it forward."""
+    from .node import advance_stalled_queue, is_guild_recovering
     try:
-        await card_task
-    except Exception as e:
-        import traceback
-        print(f"[Music] on_wavelink_track_start error: {e!r}")
-        traceback.print_exc()
+        await asyncio.sleep(2.5)
+    except asyncio.CancelledError:
+        return
+    live = getattr(guild, "voice_client", None)
+    if live is None or live is not player or not getattr(live, "connected", False):
+        return
+    if guessing_active.get(guild.id) or is_guild_recovering(guild.id):
+        return
+    if getattr(live, "playing", False) or getattr(live, "paused", False):
+        return
+    if not getattr(live, "queue", None) or live.queue.is_empty:
+        return
+    if not has_human_listeners(live):
+        return
+    await advance_stalled_queue(live, reason=f"track_end ({reason})")
+
 
 @bot.listen()
 async def on_wavelink_track_end(payload: wavelink.TrackEndEventPayload):
     player: LuffyPlayer = payload.player
     if not player:
         return
+    guild = getattr(player, "guild", None)
+    if guild is None:
+        return
+    active_vc = getattr(guild, "voice_client", None)
+    if active_vc is not None and active_vc is not player:
+        return
     reason = str(getattr(payload, "reason", "") or "").lower()
     if reason == "replaced":
         return  # track swap (playnext, ambience, SoundCloud fallback) — don't flash ENDED or schedule idle leave
-    guild_id = player.guild.id
+    guild_id = guild.id
     cancel_now_playing_updates(guild_id)
     stop_live(guild_id)
     mode = player.queue.mode
     history = getattr(player.queue, "history", None)
+    if reason == "load_failed" and not player.queue.is_empty and not getattr(player, "paused", False):
+        spawn_bg_task(_ensure_queue_advances(player, guild, reason))
+        return
     if mode is wavelink.QueueMode.loop:
-        # Natural end: wavelink replays the same loaded track. Force-skip clears
-        # _loaded and either advances through queued items or stops if none remain.
         loaded = getattr(player.queue, "_loaded", None)
         if loaded is not None or not player.queue.is_empty:
+            if not player.playing and not player.paused and reason != "stopped":
+                spawn_bg_task(_ensure_queue_advances(player, guild, reason))
             return
     elif mode is wavelink.QueueMode.loop_all and (
         not player.queue.is_empty or (history is not None and len(history) > 0)
     ):
+        if not player.queue.is_empty and not player.playing and not player.paused and reason != "stopped":
+            spawn_bg_task(_ensure_queue_advances(player, guild, reason))
         return  # loop-all will replay history; a new track_start refreshes the card
+    if not player.queue.is_empty and not player.playing and not player.paused and reason not in ("stopped", "cleanup"):
+        # Safety net: if Wavelink fails to auto-play the next queued track, resume it after 2.5s.
+        spawn_bg_task(_ensure_queue_advances(player, guild, reason))
+        return
     if player.queue.is_empty and not player.playing and not player.paused:
         player._last_idle_at = time.monotonic()
         if player.autoplay != wavelink.AutoPlayMode.enabled:
@@ -260,32 +301,34 @@ async def on_wavelink_track_exception(payload: wavelink.TrackExceptionEventPaylo
     if not getattr(player, "connected", False):
         return
     if not player.queue.is_empty:
-        next_track = None
-        try:
-            async with player.queue_lock:
-                if player.queue.mode is wavelink.QueueMode.loop:
-                    player.queue.mode = wavelink.QueueMode.normal
-                next_track = player.queue.get()
-            target_channel = getattr(player, "channel", None)
-            if target_channel is not None:
-                player, _ = await safe_start_playback(
-                    player,
-                    next_track,
-                    guild=guild,
-                    channel=target_channel,
-                    home=getattr(player, "home", None),
-                )
-            else:
-                await player.play(next_track, paused=False)
-            await _notify_home(player, f"{EMOJI['warn_anim']} **{title[:80]}** failed to play - skipping to **{next_track.title[:80]}**.")
-        except Exception as e:
-            if next_track is not None:
-                try:
-                    async with player.queue_lock:
-                        player.queue.put_at(0, next_track)
-                except Exception:
-                    pass
-            print(f"[Music] Failed to recover after track exception: {e}")
+        started_next = False
+        for _ in range(3):
+            if player.queue.is_empty or not getattr(player, "connected", False):
+                break
+            next_track = None
+            try:
+                async with player.queue_lock:
+                    if player.queue.mode is wavelink.QueueMode.loop:
+                        player.queue.mode = wavelink.QueueMode.normal
+                    next_track = player.queue.get()
+                target_channel = getattr(player, "channel", None)
+                if target_channel is not None:
+                    player, _ = await safe_start_playback(
+                        player,
+                        next_track,
+                        guild=guild,
+                        channel=target_channel,
+                        home=getattr(player, "home", None),
+                    )
+                else:
+                    await player.play(next_track, paused=False)
+                await _notify_home(player, f"{EMOJI['warn_anim']} **{title[:80]}** failed to play - skipping to **{str(getattr(next_track, 'title', 'next track'))[:80]}**.")
+                started_next = True
+                break
+            except Exception as e:
+                print(f"[Music] Failed to start next track after exception: {e!r}")
+                continue
+        if not started_next:
             await _notify_home(player, f"{EMOJI['cross']} That track failed and I couldn't start the next one.")
     else:
         player._last_idle_at = time.monotonic()
@@ -399,7 +442,7 @@ async def _recover_from_dave_error(player: LuffyPlayer, failed_node):
 @bot.listen()
 async def on_wavelink_websocket_closed(payload):
     """Discord voice websocket closures (e.g. 4006 invalid session, 4009 timeout, 4015 server crash,
-    4017 DAVE E2EE required) leave the player silent/zombie. Flag it and fail over on 4017."""
+    4017 DAVE E2EE required) leave the player silent/zombie. Flag it and auto-recover active playback."""
     player: LuffyPlayer = getattr(payload, "player", None)
     if player is None:
         return
@@ -420,13 +463,19 @@ async def on_wavelink_websocket_closed(payload):
         mark_node_dave_unsupported(node, "voice ws 4017 (DAVE required)")
         mark_player_needs_fresh_voice(player, "DAVE E2EE required (4017)")
         if guild is not None:
-            asyncio.create_task(_recover_from_dave_error(player, node))
+            spawn_bg_task(_recover_from_dave_error(player, node))
         return
     print(f"[Music] Voice websocket closed for guild {guild_id} (code={code}, by_remote={by_remote}, reason={reason!r}) — marking for fresh reconnect.")
     if code in (4006, 4009, 4015, 4021, 1006):
-        from .node import record_node_failure
+        from .node import record_node_failure, recover_active_player
         record_node_failure(node, f"voice ws closed ({code})", cooldown=20.0)
-    mark_player_needs_fresh_voice(player, f"voice websocket closed ({code})")
+        mark_player_needs_fresh_voice(player, f"voice websocket closed ({code})")
+        has_work = getattr(player, "current", None) is not None or not getattr(getattr(player, "queue", None), "is_empty", True)
+        if guild is not None and has_work and not getattr(player, "paused", False) and has_human_listeners(player):
+            spawn_bg_task(recover_active_player(player, f"voice ws closed ({code})", exclude_node=node, resume_position=True))
+            return
+    else:
+        mark_player_needs_fresh_voice(player, f"voice websocket closed ({code})")
     if guild is not None and not getattr(player, "playing", False):
         player._last_idle_at = time.monotonic()
 

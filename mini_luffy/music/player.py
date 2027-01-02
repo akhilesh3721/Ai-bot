@@ -167,6 +167,169 @@ async def play_previous(player):
     return True, f"Playing previous track: **{title}**"
 
 
+_bg_tasks: set[asyncio.Task] = set()
+_MAX_SAVED_HISTORY = 50
+
+
+def spawn_bg_task(coro) -> asyncio.Task | None:
+    """Create an asyncio task and retain a strong reference until completion so Python's GC
+    cannot cancel background watchdogs/probes mid-flight over long uptimes."""
+    try:
+        task = asyncio.create_task(coro)
+    except RuntimeError:
+        try:
+            coro.close()
+        except Exception:
+            pass
+        return None
+    _bg_tasks.add(task)
+    task.add_done_callback(_bg_tasks.discard)
+    return task
+
+
+def _find_queue_index(items: list, query: str) -> int | None:
+    q = str(query or "").strip().lower()
+    if not q:
+        return None
+    for i, t in enumerate(items):
+        title = str(getattr(t, "title", "") or "").lower()
+        if title == q:
+            return i
+    for i, t in enumerate(items):
+        title = str(getattr(t, "title", "") or "").lower()
+        author = str(getattr(t, "author", "") or "").lower()
+        if q in title or q in f"{title} {author}":
+            return i
+    words = [w for w in q.split() if len(w) >= 2]
+    if words:
+        for i, t in enumerate(items):
+            hay = f"{getattr(t, 'title', '')} {getattr(t, 'author', '')}".lower()
+            if all(w in hay for w in words):
+                return i
+    return None
+
+
+async def remove_from_queue(player, *, position: int | None = None, query: str | None = None):
+    """Remove an upcoming track by 1-based position or title/artist match.
+    Returns (ok, message, removed_track)."""
+    if player is None:
+        return False, "Not connected to voice.", None
+    async with player.queue_lock:
+        items = list(player.queue)
+        if not items:
+            return False, "The queue is empty.", None
+        idx = None
+        if position is not None:
+            try:
+                pos = int(position)
+            except (TypeError, ValueError):
+                return False, "Invalid queue position.", None
+            if not 1 <= pos <= len(items):
+                return False, f"Pick a position between 1 and {len(items)}.", None
+            idx = pos - 1
+        elif query:
+            idx = _find_queue_index(items, query)
+            if idx is None:
+                return False, f"Couldn't find `{query[:60]}` in the queue.", None
+        else:
+            return False, "Specify a queue position or song title to remove.", None
+        removed = items.pop(idx)
+        player.queue.clear()
+        for t in items:
+            player.queue.put(t)
+    title = str(getattr(removed, "title", None) or "Unknown track")[:100]
+    return True, f"Removed **#{idx + 1}: {title}** from the queue.", removed
+
+
+async def move_in_queue(player, from_position: int, to_position: int):
+    """Move a queued track from one 1-based position to another. Returns (ok, message, moved_track)."""
+    if player is None:
+        return False, "Not connected to voice.", None
+    async with player.queue_lock:
+        items = list(player.queue)
+        if len(items) < 2:
+            return False, "Need at least 2 tracks in the queue to move.", None
+        try:
+            src = int(from_position)
+            dst = int(to_position)
+        except (TypeError, ValueError):
+            return False, "Invalid queue position.", None
+        if not (1 <= src <= len(items) and 1 <= dst <= len(items)):
+            return False, f"Positions must be between 1 and {len(items)}.", None
+        if src == dst:
+            return True, f"Track is already at position #{src}.", items[src - 1]
+        moved = items.pop(src - 1)
+        items.insert(dst - 1, moved)
+        player.queue.clear()
+        for t in items:
+            player.queue.put(t)
+    title = str(getattr(moved, "title", None) or "Unknown track")[:100]
+    return True, f"Moved **{title}** from `#{src}` to `#{dst}`.", moved
+
+
+async def clear_upcoming_queue(player):
+    """Clear upcoming tracks without stopping the current song. Returns (ok, message, count)."""
+    if player is None:
+        return False, "Not connected to voice.", 0
+    async with player.queue_lock:
+        count = len(player.queue)
+        if count == 0:
+            return False, "The queue is already empty.", 0
+        player.queue.clear()
+    return True, f"Cleared **{count}** upcoming track(s) from the queue.", count
+
+
+async def jump_to_queue(player, position: int, *, guild=None, channel=None, home=None):
+    """Jump straight to 1-based queue position (removing earlier queued items). Returns (ok, message, track)."""
+    if player is None:
+        return False, "Not connected to voice.", None
+    guild = guild or getattr(player, "guild", None)
+    channel = channel or getattr(player, "channel", None)
+    saved_items, saved_mode = [], None
+    target = None
+    async with player.queue_lock:
+        items = list(player.queue)
+        if not items:
+            return False, "The queue is empty.", None
+        try:
+            pos = int(position)
+        except (TypeError, ValueError):
+            return False, "Invalid queue position.", None
+        if not 1 <= pos <= len(items):
+            return False, f"Pick a position between 1 and {len(items)}.", None
+        saved_items = list(items)
+        saved_mode = getattr(player.queue, "mode", None)
+        target = items[pos - 1]
+        remaining = items[pos:]
+        player.queue.clear()
+        for t in remaining:
+            player.queue.put(t)
+        if saved_mode == wavelink.QueueMode.loop:
+            player.queue.mode = wavelink.QueueMode.normal
+    try:
+        player, _ = await safe_start_playback(
+            player,
+            target,
+            guild=guild,
+            channel=channel,
+            home=home or getattr(player, "home", None),
+        )
+    except Exception as e:
+        live = getattr(guild, "voice_client", None) or player
+        try:
+            async with live.queue_lock:
+                live.queue.clear()
+                for t in saved_items:
+                    live.queue.put(t)
+                if saved_mode is not None:
+                    live.queue.mode = saved_mode
+        except Exception:
+            pass
+        return False, f"Couldn't jump to that track: {e}", None
+    title = str(getattr(target, "title", None) or "Unknown track")[:100]
+    return True, f"Jumped to **#{pos}: {title}**.", target
+
+
 def cancel_idle_disconnect(guild_id):
     task = idle_disconnect_tasks.pop(guild_id, None)
     if task:
@@ -441,6 +604,15 @@ _MAX_PLAYBACK_FAILOVER_ATTEMPTS = 3
 _MAX_SEARCH_NODES = 3
 
 
+def prune_reconnect_locks(active_guild_ids: set[int]):
+    for gid in list(_reconnect_locks.keys()):
+        if gid == 0 or gid in active_guild_ids:
+            continue
+        lock = _reconnect_locks.get(gid)
+        if lock is not None and not lock.locked():
+            _reconnect_locks.pop(gid, None)
+
+
 def _get_reconnect_lock(guild_id: int | None) -> asyncio.Lock:
     key = int(guild_id) if guild_id is not None else 0
     lock = _reconnect_locks.get(key)
@@ -632,6 +804,7 @@ async def reconnect_player(
     async with lock:
         old_player = old_player if old_player is not None else getattr(guild, "voice_client", None)
         saved_queue = []
+        saved_history = []
         saved_mode = None
         saved_autoplay = (
             wavelink.AutoPlayMode.enabled if autoplay_enabled[guild.id] else wavelink.AutoPlayMode.partial
@@ -643,6 +816,12 @@ async def reconnect_player(
                 saved_queue = list(getattr(old_player, "queue", ()) or ())
             except Exception:
                 saved_queue = []
+            try:
+                old_hist = getattr(getattr(old_player, "queue", None), "history", None)
+                if old_hist is not None:
+                    saved_history = list(old_hist)[-_MAX_SAVED_HISTORY:]
+            except Exception:
+                saved_history = []
             saved_mode = getattr(getattr(old_player, "queue", None), "mode", None)
             old_auto = getattr(old_player, "autoplay", None)
             if old_auto is not None:
@@ -688,6 +867,14 @@ async def reconnect_player(
                 new_player.queue.mode = saved_mode
             except Exception:
                 pass
+        if saved_history:
+            new_hist = getattr(getattr(new_player, "queue", None), "history", None)
+            if new_hist is not None:
+                for past in saved_history:
+                    try:
+                        new_hist.put(past)
+                    except Exception:
+                        break
         for queued in saved_queue:
             try:
                 new_player.queue.put(queued)
@@ -895,7 +1082,7 @@ def _schedule_playback_watchdog(player: LuffyPlayer, track, *, guild, channel):
         except Exception as e:
             print(f"[Music] Playback watchdog recovery failed: {e!r}")
 
-    asyncio.create_task(_watch())
+    spawn_bg_task(_watch())
 
 
 async def safe_start_playback(
@@ -1220,7 +1407,7 @@ async def apply_filters(player: LuffyPlayer, *, only_if_needed: bool = False):
             ts_speed, ts_pitch = speed, 2 ** (pitch_semitones / 12)
         filters.timescale.set(speed=ts_speed, pitch=ts_pitch, rate=1.0)
 
-    await player.set_filters(filters)
+    await asyncio.wait_for(player.set_filters(filters), timeout=6.0)
     player._filters_active = has_active
 
 

@@ -34,7 +34,7 @@ HELP_CATEGORIES = {
             ("roast [@user]", "Playful roast card"),
             ("mode [cook|chill|normal]", "View or switch the AI personality mode"),
             ("ship @user1 [@user2]", "Love compatibility meter card"),
-            ("tictactoe @user (,ttt)", "Challenge someone to Tic-Tac-Toe with rematch"),
+            ("tictactoe [@user | ai] (,ttt)", "Play Tic-Tac-Toe vs a friend or Mini Luffy AI (easy/medium/unbeatable)"),
             ("guessthesong (,gts)", "Music minigame — guess the song from a clip"),
             ("guessthesongleaderboard (,gtslb)", "Top scorers for Guess the Song"),
         ],

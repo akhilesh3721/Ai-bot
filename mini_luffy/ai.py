@@ -231,6 +231,7 @@ def build_messages(
     raw_prompt: str | None = None,
     history_snapshot=None,
     reply_context=None,
+    include_live_context: bool = False,
 ):
     system_prompt, profile, nickname = build_system_prompt(message)
     messages = [{"role": "system", "content": system_prompt}]
@@ -262,6 +263,15 @@ def build_messages(
 
     # Server name and channel info (server emojis intentionally excluded).
     messages.append({"role": "system", "content": get_server_context(message)})
+
+    if include_live_context:
+        try:
+            from .ai_tools import build_live_context_snapshot
+            live_ctx = build_live_context_snapshot(message)
+            if live_ctx:
+                messages.append({"role": "system", "content": live_ctx})
+        except Exception:
+            pass
 
     if reply_context is None:
         reply_context = getattr(message, "_luffy_reply_context", None)

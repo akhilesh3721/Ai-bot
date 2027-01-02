@@ -9,8 +9,10 @@ from .player import (
     connect_fresh_player,
     has_human_listeners,
     mark_player_needs_fresh_voice,
+    prune_reconnect_locks,
     render_voice_status,
     schedule_empty_vc_autoplay_stop,
+    spawn_bg_task,
     update_voice_status,
 )
 from .settings import (
@@ -61,6 +63,7 @@ def _health_entry(node) -> dict:
             "last_ok_at": 0.0,
             "latency_ms": None,
             "stats": None,
+            "stats_failures": 0,
             "source_cooldowns": {},
             "flap_times": [],
             "version": None,
@@ -349,7 +352,19 @@ async def switch_player_node(player: LuffyPlayer, *, exclude=None, target=None):
         try:
             await asyncio.wait_for(player.switch_node(target), timeout=10)
             if track is not None and not is_stream and abs(int(getattr(player, "position", 0) or 0) - position) > 4000:
-                await player.seek(position)
+                await asyncio.wait_for(player.seek(position), timeout=5)
+            try:
+                await apply_filters(player, only_if_needed=True)
+            except Exception:
+                pass
+            if track is not None and not was_paused:
+                from .player import _schedule_playback_watchdog
+                _schedule_playback_watchdog(
+                    player,
+                    track,
+                    guild=getattr(player, "guild", None),
+                    channel=getattr(player, "channel", None),
+                )
             record_node_success(target)
             snap = node_health_snapshot(target)
             cpu_bit = f" • CPU `{snap['cpu_pct']}%`" if snap["cpu_pct"] is not None else ""
@@ -586,6 +601,14 @@ async def _check_node_version(node):
 
 
 _STATS_REFRESH_TTL = 45.0
+_SUPERVISOR_INTERVAL = 25.0
+_STALL_THRESHOLD_SECONDS = 25.0
+_QUEUE_STALL_THRESHOLD_SECONDS = 10.0
+_RECOVERY_COOLDOWN_SECONDS = 45.0
+_MAX_TRACK_RECOVERIES = 3
+_supervisor_task: asyncio.Task | None = None
+_guild_monitor: dict[int, dict] = {}
+_recovery_in_flight: set[int] = set()
 
 
 async def _refresh_node_stats(node, *, force: bool = False):
@@ -599,6 +622,12 @@ async def _refresh_node_stats(node, *, force: bool = False):
     if not force and (now - float(entry.get("stats_at", 0.0) or 0.0)) < _STATS_REFRESH_TTL:
         return
     entry["stats_at"] = now
+    # Prune expired per-source cooldowns so dicts stay tiny over long uptimes.
+    sc = entry.get("source_cooldowns")
+    if isinstance(sc, dict):
+        for k, until in list(sc.items()):
+            if now >= float(until or 0.0):
+                sc.pop(k, None)
     try:
         st = await asyncio.wait_for(fetch_stats(), timeout=5.0)
         cpu = getattr(st, "cpu", None)
@@ -621,18 +650,351 @@ async def _refresh_node_stats(node, *, force: bool = False):
                 "nulled": getattr(frames, "nulled", None) if frames is not None else None,
             },
         }
+        entry["stats_failures"] = 0
+    except Exception as e:
+        fails = int(entry.get("stats_failures", 0) or 0) + 1
+        entry["stats_failures"] = fails
+        # After 3 consecutive REST timeouts/errors, treat even a "CONNECTED" WS as unhealthy (half-open TCP).
+        if fails >= 3 and getattr(node, "status", None) is wavelink.NodeStatus.CONNECTED:
+            print(f"⚠️ Lavalink node '{_node_id(node)}' failed {fails} health polls ({e!r}) — cooling down.")
+            record_node_failure(node, f"health poll failed x{fails}", cooldown=45.0)
+
+
+def _schedule_stats_refresh(*, force: bool = False):
+    now = time.monotonic()
+    for node in _connected_nodes():
+        entry = _health_entry(node)
+        if force or (now - float(entry.get("stats_at", 0.0) or 0.0)) >= _STATS_REFRESH_TTL:
+            spawn_bg_task(_refresh_node_stats(node, force=force))
+
+
+def _monitor_entry(guild_id: int) -> dict:
+    m = _guild_monitor.get(guild_id)
+    if m is None:
+        m = {
+            "track_key": None,
+            "last_pos": 0,
+            "last_advanced_at": 0.0,
+            "queue_stalled_at": 0.0,
+            "last_recovery_at": 0.0,
+            "recoveries": 0,
+        }
+        _guild_monitor[guild_id] = m
+    return m
+
+
+def is_guild_recovering(guild_id: int | None) -> bool:
+    return guild_id is not None and int(guild_id) in _recovery_in_flight
+
+
+async def advance_stalled_queue(player: LuffyPlayer, *, reason: str = "queue stalled", max_skips: int = 3) -> bool:
+    """Kickstart a non-empty queue that stopped advancing after a track ended/failed/dropped.
+    Tries up to ``max_skips`` queued tracks before giving up so one bad track never kills the queue."""
+    from .player import _get_reconnect_lock, safe_start_playback
+
+    guild = getattr(player, "guild", None)
+    if guild is None:
+        return False
+    gid = guild.id
+    if gid in _recovery_in_flight or _get_reconnect_lock(gid).locked():
+        return False
+    channel = getattr(player, "channel", None)
+    if channel is None:
+        return False
+    _recovery_in_flight.add(gid)
+    try:
+        for _ in range(max_skips):
+            live = getattr(guild, "voice_client", None) or player
+            if getattr(live, "playing", False) or getattr(live, "paused", False):
+                return True
+            if live.queue.is_empty:
+                return False
+            next_track = None
+            saved_mode = getattr(live.queue, "mode", None)
+            async with live.queue_lock:
+                if getattr(live, "playing", False) or getattr(live, "paused", False):
+                    return True
+                if live.queue.is_empty:
+                    return False
+                if saved_mode is wavelink.QueueMode.loop:
+                    live.queue.mode = wavelink.QueueMode.normal
+                next_track = live.queue.get()
+            title = str(getattr(next_track, "title", None) or "Unknown track")[:80]
+            print(f"[Music] Advancing stalled queue in guild {gid} ({reason}) -> '{title}'.")
+            try:
+                live, _ = await safe_start_playback(
+                    live,
+                    next_track,
+                    guild=guild,
+                    channel=getattr(live, "channel", None) or channel,
+                    home=getattr(live, "home", None),
+                )
+                return True
+            except Exception as e:
+                print(f"[Music] Stalled queue track '{title}' failed ({e!r}) — trying next queued track.")
+                if saved_mode is not None and live.queue.is_empty:
+                    live.queue.mode = saved_mode
+                continue
+        return False
+    finally:
+        _recovery_in_flight.discard(gid)
+
+
+async def recover_active_player(
+    player: LuffyPlayer,
+    reason: str,
+    *,
+    exclude_node=None,
+    resume_position: bool = True,
+    force: bool = False,
+) -> bool:
+    """Reconnect a broken/stalled/disconnected active player onto the healthiest live Lavalink node,
+    preserving queue, history, mode, volume, filters, and resuming the active track at its timestamp."""
+    from .player import _get_reconnect_lock, _track_identity, reconnect_player, resolve_track_on_node, safe_start_playback
+
+    guild = getattr(player, "guild", None)
+    if guild is None:
+        return False
+    gid = guild.id
+    if gid in _recovery_in_flight or _get_reconnect_lock(gid).locked():
+        return False
+    if not has_human_listeners(player):
+        return False
+
+    mon = _monitor_entry(gid)
+    now = time.monotonic()
+    if not force and mon["last_recovery_at"] > 0 and (now - mon["last_recovery_at"]) < _RECOVERY_COOLDOWN_SECONDS:
+        return False
+
+    track = getattr(player, "current", None)
+    track_key = _track_identity(track) if track is not None else None
+    if track_key is not None and mon["track_key"] == track_key and mon["recoveries"] >= _MAX_TRACK_RECOVERIES and not force:
+        return False
+
+    channel = getattr(player, "channel", None)
+    if channel is None:
+        return False
+    home = getattr(player, "home", None)
+    was_paused = bool(getattr(player, "paused", False))
+    pos = max(0, int(getattr(player, "position", 0) or 0))
+    if track_key is not None and mon["track_key"] == track_key and pos == 0:
+        pos = max(0, int(mon.get("last_pos", 0) or 0))
+    is_stream = bool(getattr(track, "is_stream", False)) if track is not None else False
+    queue_has_items = not getattr(getattr(player, "queue", None), "is_empty", True)
+
+    if track is None and not queue_has_items:
+        return False
+
+    _recovery_in_flight.add(gid)
+    mon["last_recovery_at"] = now
+    if track_key is not None:
+        if mon["track_key"] != track_key:
+            mon["track_key"] = track_key
+            mon["recoveries"] = 0
+        mon["recoveries"] = int(mon.get("recoveries", 0) or 0) + 1
+
+    try:
+        print(f"[Music] Auto-recovering player in guild {gid} ({reason})...")
+        await ensure_lavalink_connected(allow_fallback=True, try_more=True, force=True)
+        # Re-check human listeners & voice state after awaiting node recovery.
+        active = getattr(guild, "voice_client", None)
+        if active is not None and active is not player:
+            return False
+        if not has_human_listeners(player):
+            return False
+
+        alt_nodes = ranked_connected_nodes(exclude=exclude_node, include_cooled_down=False)
+        target_node = alt_nodes[0] if alt_nodes else None
+        excl = exclude_node if alt_nodes else None
+        new_player = await reconnect_player(
+            guild,
+            channel,
+            home=home,
+            old_player=player,
+            exclude_nodes=excl,
+            preferred_node=target_node,
+        )
+        if track is not None and not was_paused:
+            start_ms = 0 if (is_stream or not resume_position) else pos
+            # If the track is near its very end (< 3s left), advance instead of replaying a stub.
+            dur = int(getattr(track, "length", 0) or 0)
+            if not is_stream and dur > 0 and start_ms >= max(0, dur - 3000) and queue_has_items:
+                _recovery_in_flight.discard(gid)
+                return await advance_stalled_queue(new_player, reason="track finished during recovery")
+            try:
+                new_player, _ = await safe_start_playback(
+                    new_player,
+                    track,
+                    guild=guild,
+                    channel=channel,
+                    home=home,
+                    start_ms=start_ms,
+                )
+            except Exception:
+                alt_track = await resolve_track_on_node(track, getattr(new_player, "node", None))
+                if alt_track is None:
+                    raise
+                new_player, _ = await safe_start_playback(
+                    new_player,
+                    alt_track,
+                    guild=guild,
+                    channel=channel,
+                    home=home,
+                    start_ms=start_ms,
+                )
+            mon["last_pos"] = start_ms
+            mon["last_advanced_at"] = time.monotonic()
+            mon["queue_stalled_at"] = 0.0
+            record_node_success(getattr(new_player, "node", None))
+            return True
+        if track is None and queue_has_items and not was_paused:
+            _recovery_in_flight.discard(gid)
+            return await advance_stalled_queue(new_player, reason=reason)
+        return True
+    except Exception as e:
+        print(f"[Music] Auto-recovery failed in guild {gid} ({reason}): {e!r}")
+        if track is not None and queue_has_items:
+            _recovery_in_flight.discard(gid)
+            return await advance_stalled_queue(getattr(guild, "voice_client", None) or player, reason="recovery fallback")
+        return False
+    finally:
+        _recovery_in_flight.discard(gid)
+
+
+def _prune_runtime_state(active_guild_ids: set[int]):
+    prune_reconnect_locks(active_guild_ids)
+    for gid in list(_guild_monitor.keys()):
+        if gid not in active_guild_ids:
+            _guild_monitor.pop(gid, None)
+    try:
+        from .events import _last_error_notice, ERROR_NOTICE_COOLDOWN
+        now = time.monotonic()
+        for gid, ts in list(_last_error_notice.items()):
+            if (now - float(ts or 0.0)) > ERROR_NOTICE_COOLDOWN * 10:
+                _last_error_notice.pop(gid, None)
+    except Exception:
+        pass
+    try:
+        from ..events import _blocked_notice_at, _BLOCKED_NOTICE_COOLDOWN
+        now = time.monotonic()
+        for uid, ts in list(_blocked_notice_at.items()):
+            if (now - float(ts or 0.0)) > _BLOCKED_NOTICE_COOLDOWN * 5:
+                _blocked_notice_at.pop(uid, None)
     except Exception:
         pass
 
 
-def _schedule_stats_refresh():
-    for node in _connected_nodes():
-        entry = _health_entry(node)
-        if (time.monotonic() - float(entry.get("stats_at", 0.0) or 0.0)) >= _STATS_REFRESH_TTL:
+async def _music_supervisor_once():
+    """One tick of the long-uptime music health supervisor."""
+    from .player import _is_server_voice_disconnected, _track_identity
+    from ..songgame import guessing_active
+
+    now = time.monotonic()
+    # Keep retrying dead/unhealthy pools automatically even without user commands.
+    if not _healthy_connected_nodes():
+        await ensure_lavalink_connected(allow_fallback=True, try_more=True, force=False)
+    else:
+        _schedule_stats_refresh()
+
+    guilds = getattr(bot, "guilds", ()) or ()
+    active_guild_ids: set[int] = set()
+    for guild in guilds:
+        gid = getattr(guild, "id", None)
+        if gid is None:
+            continue
+        player = getattr(guild, "voice_client", None)
+        if player is None:
+            continue
+        active_guild_ids.add(gid)
+        if guessing_active.get(gid) or gid in _recovery_in_flight:
+            continue
+        if not has_human_listeners(player):
+            continue
+
+        track = getattr(player, "current", None)
+        playing = bool(getattr(player, "playing", False))
+        paused = bool(getattr(player, "paused", False))
+        queue = getattr(player, "queue", None)
+        queue_non_empty = queue is not None and len(queue) > 0
+        mon = _monitor_entry(gid)
+
+        if paused:
+            mon["last_advanced_at"] = now
+            mon["queue_stalled_at"] = 0.0
+            continue
+
+        # Case 1: Active track marked stale / disconnected / Lavalink lost voice / position frozen mid-song.
+        if track is not None and (playing or getattr(player, "_needs_fresh_voice", False)):
+            tkey = _track_identity(track)
+            pos = max(0, int(getattr(player, "position", 0) or 0))
+            is_stream = bool(getattr(track, "is_stream", False))
+            if mon["track_key"] != tkey:
+                mon["track_key"] = tkey
+                mon["last_pos"] = pos
+                mon["last_advanced_at"] = now
+                mon["recoveries"] = 0
+            elif pos > mon["last_pos"] + 250:
+                mon["last_pos"] = pos
+                mon["last_advanced_at"] = now
+                mon["recoveries"] = 0
+            elif pos < mon["last_pos"]:
+                # User seeked backwards or track restarted cleanly.
+                mon["last_pos"] = pos
+                mon["last_advanced_at"] = now
+
+            node = getattr(player, "node", None)
+            node_dead = node is None or getattr(node, "status", None) is not wavelink.NodeStatus.CONNECTED
+            needs_fresh = bool(getattr(player, "_needs_fresh_voice", False))
+            vc_dropped = not getattr(player, "connected", False)
+            reason = None
+            if node_dead:
+                reason = "Lavalink node disconnected mid-track"
+            elif vc_dropped:
+                reason = "voice client dropped mid-track"
+            elif needs_fresh:
+                reason = getattr(player, "_last_voice_issue", None) or "voice session invalidated"
+            elif await _is_server_voice_disconnected(player):
+                reason = "Lavalink voice socket disconnected"
+            elif not is_stream and mon["last_advanced_at"] > 0 and (now - mon["last_advanced_at"]) >= _STALL_THRESHOLD_SECONDS:
+                reason = f"playback position frozen at {pos // 1000}s for {int(now - mon['last_advanced_at'])}s"
+
+            if reason:
+                spawn_bg_task(recover_active_player(player, reason, exclude_node=node))
+                continue
+
+        # Case 2: Queue has songs waiting, nothing is playing or paused, and it stays stalled >= 10s.
+        if not playing and not paused and queue_non_empty:
+            if not mon["queue_stalled_at"]:
+                mon["queue_stalled_at"] = now
+            elif (now - mon["queue_stalled_at"]) >= _QUEUE_STALL_THRESHOLD_SECONDS:
+                mon["queue_stalled_at"] = now
+                if getattr(player, "_needs_fresh_voice", False) or not getattr(player, "connected", False):
+                    spawn_bg_task(recover_active_player(player, "stalled player with queued tracks", exclude_node=getattr(player, "node", None)))
+                else:
+                    spawn_bg_task(advance_stalled_queue(player, reason="supervisor detected stopped queue"))
+        else:
+            mon["queue_stalled_at"] = 0.0
+
+    _prune_runtime_state(active_guild_ids)
+
+
+def start_music_supervisor():
+    """Start the single long-uptime background music health supervisor loop (idempotent)."""
+    global _supervisor_task
+    if _supervisor_task is not None and not _supervisor_task.done():
+        return
+
+    async def _loop():
+        while True:
             try:
-                asyncio.create_task(_refresh_node_stats(node))
-            except RuntimeError:
-                pass
+                await asyncio.sleep(_SUPERVISOR_INTERVAL)
+                await _music_supervisor_once()
+            except asyncio.CancelledError:
+                return
+            except Exception as e:
+                print(f"[Music] Supervisor tick error: {e!r}")
+
+    _supervisor_task = spawn_bg_task(_loop())
 
 
 @bot.listen()
@@ -643,14 +1005,21 @@ async def on_wavelink_node_ready(payload: wavelink.NodeReadyEventPayload):
     clear_node_health(payload.node, preserve_flaps=True)
     if not resumed:
         _mark_node_players_stale(payload.node, "node restarted (unresumed)")
+        # Automatically resume active players that lost their session during an unresumed restart.
+        for guild in getattr(bot, "guilds", ()) or ():
+            player = getattr(guild, "voice_client", None)
+            if player is None or getattr(player, "node", None) is not payload.node:
+                continue
+            if getattr(player, "paused", False) or not has_human_listeners(player):
+                continue
+            has_work = getattr(player, "current", None) is not None or not getattr(getattr(player, "queue", None), "is_empty", True)
+            if has_work:
+                spawn_bg_task(recover_active_player(player, "node restarted (unresumed)", exclude_node=None, resume_position=True))
     flaps = _recent_flap_count(_health_entry(payload.node))
     flap_note = f", flaps={flaps}" if flaps >= 2 else ""
     print(f"✅ Lavalink node ready: {payload.node.identifier} (resumed: {resumed}{flap_note})")
-    try:
-        asyncio.create_task(_check_node_version(payload.node))
-        asyncio.create_task(_refresh_node_stats(payload.node, force=True))
-    except RuntimeError:
-        pass
+    spawn_bg_task(_check_node_version(payload.node))
+    spawn_bg_task(_refresh_node_stats(payload.node, force=True))
 
 
 @bot.listen()
@@ -667,6 +1036,21 @@ async def on_wavelink_node_disconnected(payload):
     )
     if not _healthy_connected_nodes():
         _schedule_bg_recovery()
+    # Immediately fail over active guilds on the dropped node onto healthy backups (preserving track & queue).
+    from .cmd_lyrics import stop_live
+    for guild in getattr(bot, "guilds", ()) or ():
+        player = getattr(guild, "voice_client", None)
+        if player is None:
+            continue
+        pnode = getattr(player, "node", None)
+        if node is not None and pnode is not None and pnode is not node and _node_id(pnode) != nid:
+            continue
+        stop_live(guild.id)
+        if getattr(player, "paused", False) or not has_human_listeners(player):
+            continue
+        has_work = getattr(player, "current", None) is not None or not getattr(getattr(player, "queue", None), "is_empty", True)
+        if has_work:
+            spawn_bg_task(recover_active_player(player, f"node disconnected ({nid})", exclude_node=node, resume_position=True))
 
 async def restore_music_state():
     """Called once on startup. Only auto-rejoins voice for guilds that had 24/7 mode on -

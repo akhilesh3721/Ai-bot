@@ -4,6 +4,7 @@ from memory import bump_interaction, remember_fact, save_memory, set_nickname
 
 from .aigate import ai_allowed, locked_notice_due, locked_text
 from .ai import build_messages, clean_prompt, detect_language_style, filter_cursed_words, is_command_message, is_rate_limited, parse_remember_command, resolve_should_respond, strip_custom_emojis
+from .ai_tools import MAX_TOOL_STEPS, execute_tool_call, get_tool_schemas
 from .config import (
     BLOCKED_MESSAGE,
     CHANNEL_HISTORY_MSG_CHAR_CAP,
@@ -11,25 +12,27 @@ from .config import (
     FAST_TIMEOUT_SECONDS,
     MODE_MAX_TOKENS,
     MODE_TEMPERATURE,
+    OWNER_ID,
     REPLY_MAX_TOKENS,
     SMART_MAX_TOKENS,
     SMART_MODELS,
     SMART_TIMEOUT_SECONDS,
 )
 from .core import bot
-from .llm import SMART_MODEL_OPTIONS, chat_async
+from .llm import SMART_MODEL_OPTIONS, chat_async, chat_with_tools_async
 from .routing import is_heavy_prompt
 from .vision import describe_image, image_data_url, vision_error_reply
 from .music.card import disable_now_playing
 from .music.cmd_lyrics import stop_live
 from .music.cmd_queue import handle_song_request
-from .music.node import connect_lavalink, restore_music_state
+from .music.node import connect_lavalink, restore_music_state, start_music_supervisor
 from .music.player import (
     cancel_empty_vc_timer,
     cancel_idle_disconnect,
     has_human_listeners,
     is_autoplay_active,
     schedule_empty_vc_autoplay_stop,
+    spawn_bg_task,
 )
 from .music.settings import songrequest_channels
 from .plain import plain_messages
@@ -134,9 +137,12 @@ async def on_ready():
             traceback.print_exc()
     if not getattr(bot, "_music_initialized", False):
         connected = await connect_lavalink()
+        start_music_supervisor()
         if connected:
             bot._music_initialized = True
-            bot._restore_music_task = asyncio.create_task(restore_music_state())
+            bot._restore_music_task = spawn_bg_task(restore_music_state())
+    else:
+        start_music_supervisor()
 
 @bot.event
 async def on_voice_state_update(member, before, after):
@@ -356,6 +362,7 @@ async def on_message(message):
         raw_prompt=raw_prompt,
         history_snapshot=history_snapshot,
         reply_context=reply_context,
+        include_live_context=True,
     )
     await asyncio.to_thread(save_memory, user_id, username, prompt)
 
@@ -373,14 +380,84 @@ async def on_message(message):
                 max_tokens = MODE_MAX_TOKENS.get(mode, REPLY_MAX_TOKENS)
                 timeout = FAST_TIMEOUT_SECONDS
                 print(f"AI route: fast ({len(prompt)} chars)")
-            reply, _ = await chat_async(
-                messages,
-                max_tokens,
-                MODE_TEMPERATURE.get(mode, 0.6),
-                models=models,
-                timeout=timeout,
-                extra_model_options=SMART_MODEL_OPTIONS if heavy else None,
-            )
+
+            is_owner = message.author.id == OWNER_ID
+            tools = get_tool_schemas(is_owner=is_owner)
+            extra_opts = SMART_MODEL_OPTIONS if heavy else None
+            temp = MODE_TEMPERATURE.get(mode, 0.6)
+            convo = list(messages)
+            reply = ""
+            executed_summaries: list[str] = []
+
+            for step in range(MAX_TOOL_STEPS):
+                try:
+                    result, _ = await chat_with_tools_async(
+                        convo,
+                        max_tokens,
+                        temp,
+                        tools=tools,
+                        tool_choice="auto",
+                        models=models,
+                        timeout=timeout,
+                        extra_model_options=extra_opts,
+                    )
+                except Exception as tool_err:
+                    # If no tools ran yet, fall back gracefully to standard chat without tools.
+                    if step == 0 and not executed_summaries:
+                        print(f"Tool calling unavailable, falling back to plain chat: {tool_err!r}")
+                        reply, _ = await chat_async(
+                            messages,
+                            max_tokens,
+                            temp,
+                            models=models,
+                            timeout=timeout,
+                            extra_model_options=extra_opts,
+                        )
+                        break
+                    if executed_summaries:
+                        print(f"Tool follow-up failed after execution, returning summaries: {tool_err!r}")
+                        reply = "\n".join(executed_summaries[:4])
+                        break
+                    raise
+
+                tcalls = result.get("tool_calls") or []
+                if not tcalls:
+                    reply = result.get("content") or ""
+                    break
+
+                convo.append(result["assistant_message"])
+                for tc in tcalls[:6]:
+                    tc_name = tc["name"]
+                    tc_out = await execute_tool_call(tc_name, tc.get("arguments", "{}"), message)
+                    print(f"[AI Tool] {tc_name} -> {tc_out[:140]}")
+                    try:
+                        parsed = __import__("json").loads(tc_out)
+                        if isinstance(parsed, dict) and parsed.get("message"):
+                            executed_summaries.append(str(parsed["message"]))
+                    except Exception:
+                        pass
+                    convo.append({
+                        "role": "tool",
+                        "tool_call_id": tc["id"],
+                        "name": tc_name,
+                        "content": tc_out,
+                    })
+                if step == MAX_TOOL_STEPS - 1:
+                    # Final summary turn without tools so the loop always ends cleanly.
+                    try:
+                        reply, _ = await chat_async(
+                            convo,
+                            max_tokens,
+                            temp,
+                            models=models,
+                            timeout=timeout,
+                            extra_model_options=extra_opts,
+                        )
+                    except Exception:
+                        reply = ""
+
+            if not reply.strip() and executed_summaries:
+                reply = "\n".join(executed_summaries[:4])
             reply = strip_custom_emojis(filter_cursed_words(reply)) or "I couldn't think of a response."
     except Exception as e:
         print(f"Chat error: {e!r}")
